@@ -53,9 +53,15 @@ class Team extends StoreCollection<Team.Create,Team.Update> {
                 || input!=null && !allowed(actor.role(),input.role)) throw ApiFailure.denied();
     }
 
+    protected void validateCreate(Create input) {
+        text(input.name,"name",150);
+        TeamAccounts.validatePassword(input.temporaryPassword);
+    }
+
+    protected void validateUpdate(Update input) { text(input.name,"name",150); }
+
     protected String prepare(Account actor, Create input) {
         if (!allowed(actor.role(),input.role)) throw ApiFailure.denied();
-        text(input.name,"name",150);
         return accounts.hash(input.temporaryPassword);
     }
 
@@ -68,7 +74,6 @@ class Team extends StoreCollection<Team.Create,Team.Update> {
     }
 
     protected void update(UUID tenant, UUID id, Update input, Map<String,Object> current) {
-        text(input.name,"name",150);
         accounts.edit(tenant,id,input.name,input.email,input.role);
     }
 

@@ -85,29 +85,29 @@ Para validar também a partida completa no Windows, execute `.\testar-e2e.ps1 -D
 
 ### Medição local em 28/12/2026
 
-**71 testes executados e 71 aprovados** com JDK 21, Node.js 24, Docker Desktop e Chromium. Contagem por caso de teste, sem contar novamente as iterações por papel, rota ou largura.
+**79 testes executados e 79 aprovados** com JDK 21, Node.js 24, Docker Desktop e Chromium. Contagem por caso de teste, sem contar novamente as iterações por papel, rota ou largura.
 
 | Etapa | Resultado |
 | --- | --- |
-| `mvnw clean verify` | 31/31 em 8 classes, 0 falhas, 0 erros e 0 ignorados |
+| `mvnw clean verify` | 37/37 em 8 classes, 0 falhas, 0 erros e 0 ignorados |
 | `npm run lint` e `npm run typecheck` | Ambos com saída 0 |
-| `npm test` | 39/39 em 6 arquivos Vitest |
+| `npm test` | 41/41 em 6 arquivos Vitest |
 | `npm run build` | Saída 0, 6/6 páginas estáticas geradas e cinco rotas de gestão dinâmicas |
-| `.\testar-e2e.ps1` | 1/1 em 37,0 s, incluindo status HTTP 403 nas cinco páginas e limpeza do ambiente isolado |
+| `.\testar-e2e.ps1` | 1/1 em 37,9 s, incluindo status HTTP 403 nas cinco páginas e limpeza do ambiente isolado |
 
-As etapas locais passaram. A execução remota do workflow depende de push ou pull request.
+A [CI remota](https://github.com/kaiqueGeraldo/comanda-digital/actions/runs/52326611419) aprovou a base `d6c33be`. Os resultados acima são do patch local, com seis novos testes Java e dois do Vitest.
 
 O PostgreSQL 17.11 registrou **3 consultas** por requisição com páginas de 1 e 100 itens nas quatro coleções. A amostra usou 102 contas, 100 mesas, 101 categorias e 10.000 produtos com uma variação cada. As consultas correspondem à sessão, contagem e página. Filtrar produtos por categoria acrescenta uma validação de escopo.
 
 | Consulta de produtos | Plano observado | Tempo de execução |
 | --- | --- | ---: |
-| Primeiros 100 | Index Scan em product_page e joins indexados | 0,963 ms |
-| 100 após OFFSET 9.900 | Hash joins e ordenação de 10.000 linhas | 46,941 ms |
-| Contagem | Hash joins e agregação | 13,338 ms |
+| Primeiros 100 | Index Scan em product_page e joins indexados | 0,563 ms |
+| 100 após OFFSET 9.900 | Hash joins e ordenação de 10.000 linhas | 34,174 ms |
+| Contagem | Hash joins e agregação | 10,048 ms |
 
 A primeira página aproveita o índice em unidade, nome e ID. Contagem exata pode custar O(N) e a ordenação da página profunda O(N log N). Os índices de ordenação aumentam o custo de escrita. Reavaliar paginação por cursor se o uso de páginas profundas crescer.
 
-Nas cinco disputas por revisão, a fila com dois comandos ficou observável após 39 a 60 ms e os dois terminaram entre 21 e 40 ms depois da liberação. Em outra prova, uma edição independente em A e um cadastro em B terminaram em 65 ms no total enquanto uma mesa de A permanecia bloqueada. São amostras locais com bloqueio deliberado, sem garantia de latência em produção.
+Nas cinco disputas por revisão, a fila com dois comandos ficou observável após 29 a 52 ms e os dois terminaram entre 21 e 34 ms depois da liberação. Em outra prova, uma edição independente em A e um cadastro em B terminaram em 55 ms no total enquanto uma mesa de A permanecia bloqueada. São amostras locais com bloqueio deliberado, sem garantia de latência em produção.
 
 ## Decisões de implementação
 

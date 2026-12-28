@@ -19,6 +19,32 @@ function request(path:string,method="GET",body?:string,source=origin,type="appli
     headers:{origin:source,cookie:"cd_session=server","Content-Type":type,Authorization:"Bearer ignored","X-Tenant-Id":id}}));
 }
 
+it("encaminha a categoria e a situação juntas na lista de produtos",async()=>{
+  const path="products?categoryId="+id+"&active=true";
+  api.mockResolvedValueOnce(Response.json({items:[],page:0,size:20,totalElements:0}));
+  expect((await request(path)).status).toBe(200);
+  expect(api).toHaveBeenCalledWith("http://api/store/"+path,expect.objectContaining({method:"GET"}));
+});
+
+it("interrompe a leitura do logout no primeiro byte e preserva a sessão",async()=>{
+  const cancel=vi.fn();
+  const pull=vi.fn((controller:ReadableStreamDefaultController<Uint8Array>)=>{
+    if (pull.mock.calls.length>1) throw new Error("Leitura além do primeiro byte");
+    controller.enqueue(Uint8Array.of(32));
+  });
+  const options={method:"POST",headers:{origin,cookie:"cd_session=server"},duplex:"half" as const,
+    body:new ReadableStream({pull,cancel},{highWaterMark:0})};
+  const req=new NextRequest(origin+"/api/auth/logout",options);
+  const buffer=vi.spyOn(req,"text");
+  const result=await POST(req);
+  expect(result.status).toBe(400);
+  expect(buffer).not.toHaveBeenCalled();
+  expect(pull).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(result.headers.has("set-cookie")).toBe(false);
+  expect(api).not.toHaveBeenCalled();
+});
+
 it("converte decimais localizados sem ponto flutuante",()=>{
   for (const [input,expected] of Object.entries({"12":"12.00","12,5":"12.50","12,50":"12.50",
     "1.234,50":"1234.50","0000,01":"0.01","999.999.999.999,99":"999999999999.99"})) {

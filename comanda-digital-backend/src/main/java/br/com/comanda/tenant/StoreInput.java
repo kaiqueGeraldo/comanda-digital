@@ -9,7 +9,11 @@ public final class StoreInput {
     private StoreInput() {}
 
     public static UUID uuid(String input) {
-        if (!input.matches("(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) throw ApiFailure.invalid("id");
+        return uuid(input,"id");
+    }
+
+    public static UUID uuid(String input, String field) {
+        if (!input.matches("(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) throw ApiFailure.invalid(field);
         return UUID.fromString(input);
     }
 

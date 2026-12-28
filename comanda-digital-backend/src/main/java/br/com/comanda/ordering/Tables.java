@@ -18,8 +18,10 @@ class Tables extends StoreCollection<Tables.Create,Tables.Update> {
                 "","label","TABLE","label","capacity","active","version");
     }
 
+    protected void validateCreate(Create input) { text(input.label,"label",50); }
+    protected void validateUpdate(Update input) { text(input.label,"label",50); }
+
     protected void insert(UUID tenant, UUID id, Create input, String ignored) {
-        text(input.label,"label",50);
         commands.jdbc().update("insert into dining_table (tenant_id,id,label,capacity) values (?,?,?,?)",
                 tenant,id,input.label,input.capacity);
     }
@@ -29,7 +31,6 @@ class Tables extends StoreCollection<Tables.Create,Tables.Update> {
     }
 
     protected void update(UUID tenant, UUID id, Update input, Map<String,Object> current) {
-        text(input.label,"label",50);
         commands.jdbc().update("""
                 update dining_table set label=?,capacity=?,version=version+1,updated_at=clock_timestamp()
                 where tenant_id=? and id=?

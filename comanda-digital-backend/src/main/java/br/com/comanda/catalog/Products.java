@@ -3,6 +3,7 @@ package br.com.comanda.catalog;
 import br.com.comanda.tenant.*;
 import br.com.comanda.shared.ApiFailure;
 import jakarta.validation.constraints.*;
+import java.math.BigDecimal;
 import java.util.*;
 import org.springframework.web.bind.annotation.*;
 
@@ -42,20 +43,27 @@ class Products extends StoreCollection<Products.Create,Products.Update> {
             throw new ApiFailure(409,"CATEGORY_INACTIVE","Escolha uma categoria ativa.");
     }
 
+    private static void validate(String name, String price, String categoryId) {
+        text(name,"name",150);
+        decimal(price,false);
+        uuid(categoryId,"categoryId");
+    }
+
+    protected void validateCreate(Create input) { validate(input.name,input.price,input.categoryId); }
+    protected void validateUpdate(Update input) { validate(input.name,input.price,input.categoryId); }
+
     protected void insert(UUID tenant, UUID id, Create input, String ignored) {
-        text(input.name,"name",150);
-        var price=decimal(input.price,false);
-        UUID category=uuid(input.categoryId);
+        UUID category=UUID.fromString(input.categoryId);
         requireActive(lock(tenant,category).get("active"));
         commands.jdbc().update("""
                 insert into product (tenant_id,id,category_id,name,type,destination) values (?,?,?,?,'SIMPLE',?)
                 """,tenant,id,category,input.name,input.destination);
         commands.jdbc().update("insert into product_variant (tenant_id,id,product_id,price) values (?,?,?,?)",
-                tenant,UUID.randomUUID(),id,price);
+                tenant,UUID.randomUUID(),id,new BigDecimal(input.price));
     }
 
     protected void references(UUID tenant, Update input, Map<String,Object> row, Boolean active) {
-        UUID category=input==null ? (UUID)row.get("categoryId") : uuid(input.categoryId);
+        UUID category=input==null ? (UUID)row.get("categoryId") : UUID.fromString(input.categoryId);
         var target=lock(tenant,category);
         if (category.equals(row.get("categoryId"))) {
             row.put("categoryName",target.get("name"));
@@ -74,20 +82,18 @@ class Products extends StoreCollection<Products.Create,Products.Update> {
 
     protected boolean unchanged(Update input, Map<String,Object> row) {
         return input.name.equals(row.get("name")) && input.price.equals(row.get("price"))
-                && input.destination.equals(row.get("destination")) && uuid(input.categoryId).equals(row.get("categoryId"));
+                && input.destination.equals(row.get("destination")) && input.categoryId.equalsIgnoreCase(row.get("categoryId").toString());
     }
 
     protected void update(UUID tenant, UUID id, Update input, Map<String,Object> row) {
-        text(input.name,"name",150);
-        var price=decimal(input.price,false);
         commands.jdbc().update("""
                 update product set name=?,category_id=?,destination=?,version=version+1,updated_at=clock_timestamp()
                 where tenant_id=? and id=?
-                """,input.name,uuid(input.categoryId),input.destination,tenant,id);
+                """,input.name,UUID.fromString(input.categoryId),input.destination,tenant,id);
         if (!input.price.equals(row.get("price")))
             commands.jdbc().update("""
                     update product_variant set price=?,version=version+1,updated_at=clock_timestamp()
                     where tenant_id=? and product_id=?
-                    """,price,tenant,id);
+                    """,new BigDecimal(input.price),tenant,id);
     }
 }

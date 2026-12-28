@@ -10,26 +10,30 @@ import org.springframework.stereotype.Service;
 public record TeamAccounts(JdbcTemplate jdbc, PasswordEncoder encoder) {
     public static String normalize(String email) { return Passwords.normalize(email); }
 
-    public String hash(String value) {
+    public static void validatePassword(String value) {
         if (!Passwords.valid(value)) throw ApiFailure.invalid("temporaryPassword");
+    }
+
+    public String hash(String value) {
         return encoder.encode(value);
     }
 
     public void lock(Account actor, UUID target) {
         // Ordem de bytes do PostgreSQL, não a comparação de longs com sinal de UUID.
         boolean first = target != null && target.toString().compareTo(actor.id.toString()) < 0;
-        if (first) lockTarget(actor.tenantId(),target);
+        boolean found = !first || lockTarget(actor.tenantId(),target);
         if (jdbc.queryForList("""
                 select id from user_account where tenant_id=? and id=? and active and not must_change_password
                 and role=? and auth_version=? for share
                 """, UUID.class, actor.tenantId(),actor.id,actor.role,actor.authVersion).isEmpty())
             throw ApiFailure.revoked();
-        if (!first && target != null && !target.equals(actor.id)) lockTarget(actor.tenantId(),target);
+        if (!first && target != null && !target.equals(actor.id)) found = lockTarget(actor.tenantId(),target);
+        if (!found) throw ApiFailure.missing();
     }
 
-    private void lockTarget(UUID tenant, UUID id) {
-        if (jdbc.queryForList("select id from user_account where tenant_id=? and id=? for update",
-                UUID.class,tenant,id).isEmpty()) throw ApiFailure.missing();
+    private boolean lockTarget(UUID tenant, UUID id) {
+        return !jdbc.queryForList("select id from user_account where tenant_id=? and id=? for update",
+                UUID.class,tenant,id).isEmpty();
     }
 
     public void create(UUID tenant, UUID id, String name, String email, String role, String hash) {

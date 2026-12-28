@@ -18,8 +18,10 @@ class Categories extends StoreCollection<Categories.Create,Categories.Update> {
                 "","name","CATEGORY","name","active","version");
     }
 
+    protected void validateCreate(Create input) { text(input.name,"name",150); }
+    protected void validateUpdate(Update input) { text(input.name,"name",150); }
+
     protected void insert(UUID tenant, UUID id, Create input, String ignored) {
-        text(input.name,"name",150);
         commands.jdbc().update("insert into category (tenant_id,id,name) values (?,?,?)",
                 tenant,id,input.name);
     }
@@ -29,7 +31,6 @@ class Categories extends StoreCollection<Categories.Create,Categories.Update> {
     }
 
     protected void update(UUID tenant, UUID id, Update input, Map<String,Object> current) {
-        text(input.name,"name",150);
         commands.jdbc().update("""
                 update category set name=?,version=version+1,updated_at=clock_timestamp()
                 where tenant_id=? and id=?

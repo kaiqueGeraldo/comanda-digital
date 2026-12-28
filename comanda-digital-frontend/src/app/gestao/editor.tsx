@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Submit } from "../../components";
 import { type Action, type Page, type Row, decimal, localized, names, roles, rules, destinations } from "./model";
 import { Pager, useStore } from "./pagination";
@@ -32,6 +32,7 @@ function CategoryPicker({row,error}:{row?:Row; error?:string}) {
 export function Editor({action,owner,finish}:{action:Action; owner:boolean; finish:(message?:string)=>void}) {
   const {resource,row,status} = action;
   const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const pending = useRef(false);
   const [busy,setBusy] = useState(false);
   const [failure,fail] = useState<Failure>();
@@ -133,16 +134,17 @@ export function Editor({action,owner,finish}:{action:Action; owner:boolean; fini
     </div>;
   }
 
-  return <dialog className="editor" ref={dialog} aria-labelledby="editor-title" onCancel={event => {
+  return <dialog className="editor" ref={dialog} aria-labelledby={titleId} onCancel={event => {
     event.preventDefault();
     if (!pending.current) close(reload?"":undefined);
   }}>
-    <h2 id="editor-title">{verb} {names[resource]}</h2>
+    <h2 id={titleId}>{verb} {names[resource]}</h2>
     <form noValidate onSubmit={submit}>
       {status ? <p>{verb} <strong>{target}</strong>?
         {resource==="categories" && row?.active && " Os produtos desta categoria ficarão indisponíveis."}
         {resource==="team" && row?.active && " Todas as sessões desta pessoa serão encerradas."}</p> :
-        <div className={confirm?"hidden":"grid gap-4"}>
+        <div className={confirm?"hidden":""}>
+        <fieldset disabled={busy || reload}>
           {resource==="settings" ? <>
             {field("serviceFeePercentage","Taxa de serviço (%)",localized(row?.serviceFeePercentage))}
             {field("pizzaPricingRule","Preço da pizza",row?.pizzaPricingRule,rules)}
@@ -164,6 +166,7 @@ export function Editor({action,owner,finish}:{action:Action; owner:boolean; fini
             {field("destination","Destino",row?.destination,destinations)}
             {field("price","Preço (R$)",localized(row?.price))}
           </>}
+        </fieldset>
         </div>}
       {confirm && <p tabIndex={-1} data-confirm>Alterar o perfil ou e-mail de {target} encerrará todas as sessões dessa pessoa.</p>}
       {failure && <p role="alert" tabIndex={-1} className="error">{failure.message}</p>}

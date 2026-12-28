@@ -42,6 +42,24 @@ async function failure(response: Response, store: boolean) {
   return problem(response.status, code, message, safe);
 }
 
+async function hasLogoutBody(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) return false;
+      if (value.byteLength) {
+        await reader.cancel();
+        return true;
+      }
+    }
+  } catch {
+    return true;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function route(req: NextRequest) {
   const path = req.nextUrl.pathname.slice(4);
   const method = req.method;
@@ -67,7 +85,7 @@ async function route(req: NextRequest) {
     : path === "/admin/tenants" && method === "GET" ? pagination(params) : "";
   if (query === null || ((store || path.startsWith("/admin/")) && !query && params.size)) return bad();
   let body;
-  if (logout && req.body && (await req.text()).length) return bad();
+  if (logout && req.body && await hasLogoutBody(req.body)) return bad();
   if (method !== "GET" && !logout) {
     if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers.get("content-type") ?? ""))
       return problem(415,"UNSUPPORTED_MEDIA_TYPE","Envie os dados em JSON.");

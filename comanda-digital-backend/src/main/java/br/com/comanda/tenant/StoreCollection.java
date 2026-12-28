@@ -34,6 +34,8 @@ public abstract class StoreCollection<C,E extends StoreCollection.Edit> {
         this.fields=fields;
     }
 
+    protected abstract void validateCreate(C input);
+    protected abstract void validateUpdate(E input);
     protected abstract void insert(UUID tenant, UUID id, C input, String hash);
     protected abstract void update(UUID tenant, UUID id, E input, Map<String,Object> current);
     protected abstract boolean unchanged(E input, Map<String,Object> current);
@@ -73,6 +75,7 @@ public abstract class StoreCollection<C,E extends StoreCollection.Edit> {
         args.add(actor.tenantId());
         String sql=joins+scope(actor);
         int page=0, size=20;
+        UUID category=null;
         for (var entry: query.entrySet()) {
             String value=entry.getValue().getFirst();
             if (entry.getValue().size()!=1 || value==null) throw ApiFailure.invalid("query");
@@ -84,14 +87,14 @@ public abstract class StoreCollection<C,E extends StoreCollection.Edit> {
                     sql+=" and r.active=?";
                     args.add(Boolean.valueOf(value));
                 }
-                case "categoryId" -> {
-                    UUID category=uuid(value);
-                    validateCategory(actor.tenantId(),category);
-                    sql+=" and r.category_id=?";
-                    args.add(category);
-                }
+                case "categoryId" -> category=uuid(value,"categoryId");
                 default -> throw ApiFailure.invalid("query");
             }
+        }
+        if (category!=null) {
+            validateCategory(actor.tenantId(),category);
+            sql+=" and r.category_id=?";
+            args.add(category);
         }
         long total=commands.jdbc().queryForObject("select count(*)"+sql,Long.class,args.toArray());
         args.add(size);
@@ -111,6 +114,7 @@ public abstract class StoreCollection<C,E extends StoreCollection.Edit> {
     @ResponseStatus(HttpStatus.CREATED)
     public Object create(@AuthenticationPrincipal Account actor, @RequestBody @Valid C input, @RequestParam Map<String,String> query) {
         noQuery(query);
+        validateCreate(input);
         String hash=prepare(actor,input);
         return commands.write(actor,null,() -> {
             UUID id=UUID.randomUUID();
@@ -123,6 +127,7 @@ public abstract class StoreCollection<C,E extends StoreCollection.Edit> {
     public Object edit(@AuthenticationPrincipal Account actor, @PathVariable String id, @RequestBody @Valid E input,
                        @RequestParam Map<String,String> query) {
         noQuery(query);
+        validateUpdate(input);
         return change(actor,uuid(id),input.version(),input,null);
     }
 

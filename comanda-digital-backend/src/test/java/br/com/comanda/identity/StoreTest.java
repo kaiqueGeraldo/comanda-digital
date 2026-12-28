@@ -140,6 +140,77 @@ class StoreTest extends ApiFixture {
         refused(two);
     }
 
+    @Test void revokedManagerTakesPrecedenceOverMissingEarlierTarget() throws Exception {
+        UUID missing=new UUID(0,0);
+        assertTrue(missing.toString().compareTo(managerId.toString())<0);
+        String path=TEAM+"/"+missing+"/status";
+        call("PATCH",path,manager,state(false,0),404);
+        queue("user_account",managerId,
+                ()->call("PATCH",TEAM+"/"+managerId+"/status",owner,state(false,0),200),
+                ()->{
+                    var result=call("PATCH",path,manager,state(false,0),401);
+                    assertEquals("INVALID_SESSION",result.get("code").asString());
+                    return null;
+                });
+    }
+
+    @Test void invalidInputPrecedesRevisionAndPolicy() throws Exception {
+        String path=TABLE+"/"+add(TABLE,Map.of("label","A","capacity",2));
+        call("PATCH",path+"/status",owner,state(false,0),200);
+        var error=call("PUT",path,owner,Map.of("label","   ","capacity",3,"version",0),400);
+        assertEquals("VALIDATION_ERROR",error.get("code").asString());
+        assertTrue(error.get("fields").has("label"));
+        var invalid=member("test@example.test","MANAGER");
+        invalid.put("temporaryPassword","short");
+        assertTrue(call("POST",TEAM,manager,invalid,400).get("fields").has("temporaryPassword"));
+        invalid.put("temporaryPassword",password);
+        invalid.put("name","   ");
+        assertTrue(call("POST",TEAM,manager,invalid,400).get("fields").has("name"));
+    }
+
+    @Test void productValidationPrecedesLookup() throws Exception {
+        var error=call("POST",PRODUCT,owner,product("invalido","1.00"),400);
+        assertTrue(error.get("fields").has("categoryId"));
+        assertTrue(call("GET",PRODUCT+"?categoryId=invalido",owner,null,400).get("fields").has("categoryId"));
+        var invalid=product(UUID.randomUUID().toString(),"1.00");
+        invalid.put("name","   ");
+        assertTrue(call("POST",PRODUCT,owner,invalid,400).get("fields").has("name"));
+        var edit=product(UUID.randomUUID().toString(),"0.001");
+        edit.put("version",0);
+        assertTrue(call("PUT",PRODUCT+"/"+UUID.randomUUID(),owner,edit,400).get("fields").has("price"));
+    }
+
+    @Test void malformedFiltersPrecedeCategoryLookupInEitherOrder() throws Exception {
+        var foreign=call("POST",CAT,other,Map.of("name","B"),201);
+        String filter="categoryId="+foreign.get("id").asString();
+        call("GET",PRODUCT+"?"+filter,owner,null,404);
+        for (String bad:List.of("extra=1","page=-1","size=0","active=1","page=1&page=2")) {
+            call("GET",PRODUCT+"?"+filter+"&"+bad,owner,null,400);
+            call("GET",PRODUCT+"?"+bad+"&"+filter,owner,null,400);
+        }
+    }
+
+    @Test void managerCanChangeOperationalRoleButCannotReadOwner() throws Exception {
+        call("GET",TEAM+"/"+ownerId,manager,null,403);
+        UUID staff=account(a,"WAITER");
+        var edit=Map.of("name","Ana","email",staff+"@example.test","role","CASHIER","version",0);
+        call("PUT",TEAM+"/"+staff,manager,edit,200);
+        assertEquals("CASHIER",call("GET",TEAM+"/"+staff,manager,null,200).get("role").asString());
+    }
+
+    @Test void emailOnlyChangeRevokesBothSessions() throws Exception {
+        UUID staff=account(a,"WAITER");
+        String one=token(staff), two=token(staff);
+        call("GET","/auth/me",one,null,200);
+        call("GET","/auth/me",two,null,200);
+        String address=UUID.randomUUID()+"@example.test";
+        var edit=Map.of("name","Ana","email",address,"role","WAITER","version",0);
+        call("PUT",TEAM+"/"+staff,manager,edit,200);
+        assertEquals(1,accounts.findByEmail(address).orElseThrow().authVersion);
+        refused(one);
+        refused(two);
+    }
+
     @Test void catalogAndTables() throws Exception {
         var table=Map.of("label","A","capacity",2);
         String path=TABLE+"/"+add(TABLE,table);
@@ -156,14 +227,20 @@ class StoreTest extends ApiFixture {
         String id=add(PRODUCT,product(cat,"0.01"));
         UUID key=UUID.fromString(id);
         var variant=sql.queryForObject("select id from product_variant where product_id=?",UUID.class,key);
+        String revision="select version from product_variant where id=?";
+        assertEquals(0L,sql.queryForObject(revision,Long.class,variant));
         String item=PRODUCT+"/"+id;
         var edit=product(cat,"999999999999.99");
         edit.put("version",0);
         call("PUT",item,manager,edit,200);
         assertEquals(variant,sql.queryForObject("select id from product_variant where product_id=?",UUID.class,key));
+        assertEquals(1L,sql.queryForObject(revision,Long.class,variant));
         assertEquals("999999999999.99",read(PRODUCT+"?categoryId="+cat).get("items").get(0).get("price").asString());
+        var version=read(item).get("version");
         call("PATCH",CAT+"/"+cat+"/status",owner,state(false,0),200);
-        assertFalse(read(item).get("available").asBoolean());
+        var unavailable=read(item);
+        assertEquals(version,unavailable.get("version"));
+        assertFalse(unavailable.get("available").asBoolean());
         assertTrue(read(item).get("active").asBoolean());
         call("POST",PRODUCT,owner,product(cat,"1.00"),409);
         call("PATCH",item+"/status",owner,state(false,1),200);
