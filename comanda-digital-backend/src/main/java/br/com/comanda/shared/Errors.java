@@ -28,7 +28,7 @@ public class Errors {
     public static void write(HttpServletResponse response, int status, Problem problem, ObjectMapper mapper) throws IOException {
         response.setStatus(status);
         response.setContentType("application/json");
-        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("Cache-Control", "private, no-store");
         mapper.writeValue(response.getOutputStream(), problem);
     }
 
@@ -51,6 +51,11 @@ public class Errors {
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     ResponseEntity<Problem> unsupported() {
         return ResponseEntity.status(415).body(new Problem("UNSUPPORTED_MEDIA_TYPE", "Envie os dados em JSON.", null));
+    }
+
+    @ExceptionHandler(ApiFailure.class)
+    ResponseEntity<Problem> rejected(ApiFailure ex) {
+        return ResponseEntity.status(ex.status).body(ex.problem);
     }
 
     @ExceptionHandler(Exception.class)

@@ -10,14 +10,15 @@ export type Identity = {
 };
 
 export function destination(user: Identity) {
-  return user.mustChangePassword ? "/alterar-senha" : user.role === "ADMIN" ? "/admin" : "/inicio";
+  return user.mustChangePassword ? "/alterar-senha" : user.role === "ADMIN" ? "/admin"
+    : user.role === "OWNER" || user.role === "MANAGER" ? "/gestao" : "/inicio";
 }
 
 export function identity({ id, name, email, role, tenantId, tenantName, mustChangePassword }: Identity): Identity {
   return { id, name, email, role, tenantId, tenantName, mustChangePassword };
 }
 
-export function backend(method: string, path: string, token?: string, body?: object) {
+export function backend(method: string, path: string, token?: string, body?: string) {
   const base = process.env.API_URL?.replace(/\/+$/, "");
   return fetch(base + path, {
     method,
@@ -25,7 +26,7 @@ export function backend(method: string, path: string, token?: string, body?: obj
       ...(token ? { Authorization: "Bearer " + token } : {}),
       ...(body ? { "Content-Type": "application/json" } : {}),
     },
-    body: body && JSON.stringify(body),
+    body,
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(10000),

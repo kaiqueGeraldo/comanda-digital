@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import type { APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { checkPages, deniedStore, manage } from "./store";
 
 async function deniedCommands(api: APIRequestContext, origin:string, id:string, status:number) {
   const details = { name:"Loja", displayName:"Loja", timezone:"America/Manaus", slug:"loja" };
@@ -28,6 +29,7 @@ test("sessões, administração de unidades e isolamento em 360 px e desktop", a
   await page.goto("/inicio");
   await expect(page).toHaveURL(/\/login$/);
   await deniedCommands(context.request,baseURL!,randomUUID(),401);
+  await deniedStore(context.request,baseURL!,401);
   const denied = await context.request.post("/api/auth/login", {
     headers: { Origin: "https://example.invalid" }, data: {},
   });
@@ -42,6 +44,9 @@ test("sessões, administração de unidades e isolamento em 360 px e desktop", a
   await login("incorreta");
   await expect(page.locator("form").getByRole("alert")).toContainText("inválidos");
   await login(first);
+  await expect(page).toHaveURL(/alterar-senha$/);
+  await deniedStore(context.request,baseURL!,403,"PASSWORD_CHANGE_REQUIRED");
+  await page.goto("/gestao");
   await expect(page).toHaveURL(/alterar-senha$/);
   const pending = await context.request.get("/api/admin/summary");
   expect(pending.status()).toBe(403);
@@ -76,8 +81,11 @@ test("sessões, administração de unidades e isolamento em 360 px e desktop", a
   await back.click();
   await expect(page).toHaveURL(/admin$/);
   await expect(page.locator(".totals dd")).toHaveText(["0","0","0"]);
+  await deniedStore(context.request,baseURL!,403);
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height:800 });
+    await checkPages(page,403,"/admin");
+    await page.goto("/admin");
     const display = "Unidade " + width;
     const owner = "owner" + width + "@example.test";
     const temporary = randomUUID();
@@ -139,13 +147,15 @@ test("sessões, administração de unidades e isolamento em 360 px e desktop", a
     await local.getByText("Salvar nova senha").click();
     await expect(local.getByRole("status")).toContainText("Senha alterada");
     await enter(fresh);
-    await expect(local).toHaveURL(/inicio$/);
+    await expect(local).toHaveURL(/gestao$/);
     await local.goto("/admin");
-    await expect(local).toHaveURL(/inicio$/);
+    await expect(local).toHaveURL(/gestao$/);
     await expect(local.getByText(display + " Sul")).toBeVisible();
     await expect(local.locator("body")).not.toContainText(/[a-f0-9]{8}-[a-f0-9]{4}-/i);
     const { tenantId } = await (await store.request.get("/api/auth/me")).json();
     await deniedCommands(store.request,baseURL!,tenantId,403);
+    await checkPages(local,200);
+    await manage(local,baseURL!,width);
     if (width === 360) {
       // Somente no volume efêmero do script. O hash permanece no PostgreSQL.
       if (!/^cd002-test-[a-f0-9]{32}$/.test(process.env.COMPOSE_PROJECT_NAME ?? "")) throw new Error("Exige Compose de teste");
@@ -164,8 +174,18 @@ test("sessões, administração de unidades e isolamento em 360 px e desktop", a
         await deniedCommands(profile.request,baseURL!,tenantId,403);
         const client = await profile.newPage();
         await client.goto("/admin/empresas");
-        await expect(client).toHaveURL(/inicio$/);
+        await expect(client).toHaveURL(role==="manager"?/gestao$/:/inicio$/);
         await expect(client.getByText(display+" Sul")).toBeVisible();
+        if (role!=="manager") await deniedStore(profile.request,baseURL!,403);
+        for (const viewport of [360,1280]) {
+          await client.setViewportSize({width:viewport,height:800});
+          await checkPages(client,role==="manager"?200:403,"/inicio");
+        }
+        if (role==="manager") {
+          await client.goto("/gestao/configuracoes");
+          await expect(client.getByText(/Somente o proprietário/)).toBeVisible();
+          await expect(client.getByText("Editar configurações")).toHaveCount(0);
+        }
         await profile.close();
       }
     }

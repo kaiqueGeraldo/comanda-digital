@@ -11,7 +11,8 @@ import tools.jackson.databind.type.LogicalType;
 class StrictJson {
     @Bean
     JsonMapperBuilderCustomizer strictTypes() {
-        return builder -> builder.enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+        return builder -> builder.enable(tools.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
                         DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .withCoercionConfig(LogicalType.Textual, config -> reject(config,
                         CoercionInputShape.Boolean, CoercionInputShape.Integer, CoercionInputShape.Float))

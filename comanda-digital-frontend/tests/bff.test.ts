@@ -9,7 +9,7 @@ const identity = { id: "1", name: "Ana", email: "a@example.test", tenantId: null
 function request(path: string, method = "POST", source = origin, cookie = "", payload?: object) {
   const route = method === "GET" ? GET : POST;
   return route(new NextRequest(origin + "/api/" + path, {
-    method, headers: { ...(source ? { origin: source } : {}), cookie, Authorization: "Bearer browser" },
+    method, headers: { ...(source ? { origin: source } : {}), cookie, Authorization: "Bearer browser", "Content-Type":"application/json" },
     body: method === "GET" ? undefined : JSON.stringify(payload ?? (path === "auth/logout" ? undefined
       : { email: identity.email, password: "test-only" })),
   }));

@@ -15,9 +15,11 @@ public class Account {
     boolean active;
     boolean mustChangePassword;
     long authVersion;
+    long version;
     @ManyToOne(fetch = FetchType.LAZY) Tenant tenant;
 
     public UUID id() { return id; }
+    public UUID tenantId() { return tenant.id(); }
     public String role() { return role; }
 
     boolean enabled() {

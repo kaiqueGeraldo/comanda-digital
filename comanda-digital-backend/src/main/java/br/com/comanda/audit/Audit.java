@@ -11,10 +11,14 @@ public record Audit(JdbcTemplate jdbc, ObjectMapper mapper) {
     public record Command(UUID actor, String role, UUID correlation) {}
 
     public void tenant(Command command, UUID target, String action, Map<String, ?> changes) {
+        record(command, target, "TENANT", target, action, changes);
+    }
+
+    public void record(Command command, UUID tenant, String type, UUID target, String action, Map<String, ?> changes) {
         jdbc.update("""
             insert into audit_event (id,tenant_id,actor_id,actor_role,action,target_type,target_id,correlation_id,changes)
-            values (?,?,?,?,?,'TENANT',?,?,?::jsonb)
-            """, UUID.randomUUID(), target, command.actor(), command.role(), action, target,
+            values (?,?,?,?,?,?,?,?,?::jsonb)
+            """, UUID.randomUUID(), tenant, command.actor(), command.role(), action, type, target,
                 command.correlation(), mapper.writeValueAsString(changes));
     }
 }

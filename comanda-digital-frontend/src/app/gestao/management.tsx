@@ -1,0 +1,89 @@
+"use client";
+
+import { useState } from "react";
+import type { Resource } from "../../store-contracts";
+import { type Action, type Page, type Row, roles, names, rules, destinations, localized } from "./model";
+import { Pager, useStore } from "./pagination";
+import { Editor } from "./editor";
+
+type Open = (action: Action) => void;
+
+export function Management({ area, owner }: {area:string; owner:boolean}) {
+  const [action,open] = useState<Action>();
+  const [revision,refresh] = useState(0);
+  const [toast,announce] = useState("");
+  const props = {owner,revision,open:(next:Action) => { announce(""); open(next); }};
+  return <>
+    {toast && <p role="status">{toast}</p>}
+    {area === "configuracoes" ? <Settings {...props} /> : area === "cardapio" ? <>
+      <h2>Categorias</h2><Collection {...props} resource="categories" />
+      <h2>Produtos</h2><Collection {...props} resource="products" />
+    </> : <Collection {...props} resource={area === "equipe" ? "team" : "tables"} />}
+    {action && <Editor action={action} owner={owner} finish={message => {
+      open(undefined);
+      if (message !== undefined) { announce(message); refresh(revision+1); }
+    }} />}
+  </>;
+}
+
+type Props = { revision:number; owner:boolean; open:Open };
+
+function Settings({revision,owner,open}: Props) {
+  const {data:row,notice} = useStore<Row>("settings",revision);
+  if (!row) return notice;
+  return <>
+    <p className="subtitle">As preferências serão aplicadas quando os fluxos de atendimento e caixa estiverem disponíveis.</p>
+    <dl>
+      <dt>Unidade</dt><dd>{row.displayName}</dd>
+      <dt>Fuso horário</dt><dd>{row.timezone}</dd>
+      <dt>Taxa de serviço (%)</dt><dd>{localized(row.serviceFeePercentage)}%</dd>
+      <dt>Preço da pizza</dt><dd>{rules[row.pizzaPricingRule!]}</dd>
+      <dt>Permitir que o garçom receba e feche a comanda</dt><dd>{row.allowWaiterCloseOrder?"Sim":"Não"}</dd>
+      <dt>Início do dia operacional</dt><dd>{row.businessDayStart}</dd>
+    </dl>
+    {owner ? <button className="primary mt-6" onClick={() => open({resource:"settings",row})}>Editar configurações</button> :
+      <p className="subtitle">Somente o proprietário pode editar as configurações.</p>}
+  </>;
+}
+
+const columns = {
+  team:["E-mail","Perfil"], tables:["Capacidade"], categories:[], products:["Categoria","Preço","Destino"],
+};
+const listTitles = {team:"Equipe",tables:"Mesas",categories:"Categorias",products:"Produtos"};
+
+function Collection({resource,revision,open}: Props & {resource:Exclude<Resource,"settings">}) {
+  const [page,setPage] = useState(0);
+  const [filter,setFilter] = useState("");
+  const {data,notice} = useStore<Page>(resource+"?page="+page+(filter?"&active="+filter:""),revision);
+  const headers = columns[resource];
+  return <>
+    <div className="toolbar">
+      <button className="primary" onClick={() => open({resource})}>Cadastrar {names[resource]}</button>
+      <label>Situação <select value={filter} onChange={e => {setFilter(e.target.value);setPage(0);}}>
+        <option value="">Todas</option><option value="true">Ativos</option><option value="false">Inativos</option>
+      </select></label>
+    </div>
+    {notice}
+    {data && <>
+      {!data.items.length ? <p>Nenhum cadastro nesta página.</p> :
+        <table aria-label={listTitles[resource]}><thead><tr>
+          <th>{resource === "tables" ? "Identificação" : "Nome"}</th>
+          {headers.map(title => <th key={title}>{title}</th>)}<th>Situação</th><th>Ações</th>
+        </tr></thead><tbody>{data.items.map(row => {
+          const values = resource === "team" ? [row.email,roles[row.role!]] : resource === "tables" ? [row.capacity] :
+            resource === "products" ? [row.categoryName,"R$ "+localized(row.price),destinations[row.destination!]] : [];
+          return <tr key={row.id}>
+            <th scope="row">{row.label ?? row.name}</th>
+            {values.map((value,i) => <td key={headers[i]} data-label={headers[i]}>{value}</td>)}
+            <td><span className={row.active?"live":"inactive"}>{row.active?"Ativo":"Inativo"}</span>
+              {row.active && row.categoryActive === false && <p>Indisponível por categoria inativa</p>}</td>
+            <td>{row.role !== "OWNER" && <div className="actions">
+              <button onClick={() => open({resource,row})}>Editar</button>
+              <button onClick={() => open({resource,row,status:true})}>{row.active?"Desativar":"Ativar"}</button>
+            </div>}</td>
+          </tr>;
+        })}</tbody></table>}
+      <Pager data={data} setPage={setPage} />
+    </>}
+  </>;
+}

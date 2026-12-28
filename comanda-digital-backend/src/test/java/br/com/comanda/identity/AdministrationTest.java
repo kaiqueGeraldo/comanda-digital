@@ -170,9 +170,28 @@ class AdministrationTest extends ApiFixture {
         var flyway = Flyway.configure().dataSource(dataSource).schemas("legacy").target("1").load();
         flyway.migrate();
         sql.update("insert into legacy.tenant select gen_random_uuid(),' Loja ',flag from (values(true),(false)) v(flag)");
+        Flyway.configure().dataSource(dataSource).schemas("legacy").target("2").load().migrate();
+        sql.update("""
+                insert into legacy.user_account(id,tenant_id,name,email,password_hash,role,active,must_change_password,auth_version)
+                select gen_random_uuid(),id,'Ana',slug||'@legacy.test','old','OWNER',active,false,7 from legacy.tenant
+                """);
+        sql.update("update legacy.tenant_settings set service_fee_percentage=17.25,version=4");
+        sql.update("""
+                insert into legacy.audit_event(id,tenant_id,actor_id,actor_role,action,target_type,target_id,correlation_id,changes)
+                select gen_random_uuid(),tenant_id,id,role,'TEST','TENANT',tenant_id,gen_random_uuid(),'{}' from legacy.user_account
+                """);
+        String snapshot = """
+                select to_jsonb(t),to_jsonb(s),to_jsonb(a),to_jsonb(u)-'version'
+                from legacy.tenant t join legacy.tenant_settings s on s.tenant_id=t.id
+                join legacy.user_account u on u.tenant_id=t.id join legacy.audit_event a on a.actor_id=u.id order by t.id
+                """;
+        var before=sql.queryForList(snapshot);
         var upgrade = Flyway.configure().dataSource(dataSource).schemas("legacy").load();
         assertEquals(1,upgrade.migrate().migrationsExecuted);
         assertEquals(0,upgrade.migrate().migrationsExecuted);
+        assertEquals(before,sql.queryForList(snapshot));
+        assertEquals(2,count("legacy.user_account where version=0"));
+        sql.update("update legacy.tenant_settings set service_fee_percentage=10,version=0");
         assertEquals(2,count("""
                 legacy.tenant t join legacy.tenant_settings s on t.id=s.tenant_id
                 where t.slug='unit-'||t.id and display_name='Loja' and t.name=' Loja ' and timezone='America/Sao_Paulo'

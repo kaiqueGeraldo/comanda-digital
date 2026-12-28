@@ -41,6 +41,12 @@ class Security {
                         .requestMatchers(HttpMethod.POST, "/admin/tenants").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/admin/tenants/{id}").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/admin/tenants/{id}/status").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/store/settings").hasRole("OWNER")
+                        .requestMatchers(HttpMethod.GET, "/store/settings", "/store/{resource:team|tables|categories|products}",
+                                "/store/{resource:team|tables|categories|products}/{id}").hasAnyRole("OWNER","MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/store/{resource:team|tables|categories|products}").hasAnyRole("OWNER","MANAGER")
+                        .requestMatchers(HttpMethod.PUT, "/store/{resource:team|tables|categories|products}/{id}").hasAnyRole("OWNER","MANAGER")
+                        .requestMatchers(HttpMethod.PATCH, "/store/{resource:team|tables|categories|products}/{id}/status").hasAnyRole("OWNER","MANAGER")
                         .anyRequest().denyAll())
                 .exceptionHandling(c -> c
                         .authenticationEntryPoint((req, res, ex) -> Errors.write(res, 401, Errors.INVALID, mapper))
@@ -62,6 +68,7 @@ class Security {
         protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
                 throws ServletException, IOException {
             String path = req.getRequestURI();
+            if (path.startsWith("/store/")) res.setHeader("Cache-Control", "private, no-store");
             if (!path.equals("/auth/login") && !path.equals("/health")) {
                 Account account;
                 try {

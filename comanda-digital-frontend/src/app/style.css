@@ -1,5 +1,20 @@
 @import "tailwindcss";
 
+.store h2 { margin-top:32px; }
+.store h1 { margin:14px 0 22px; }
+.store select { width:100%; max-width:100%; padding:10px; min-height:46px; border:1px solid #948f85; border-radius:9px; background:white; }
+.store .toolbar select { width:auto; margin-left:6px; }
+.store nav.areas { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:14px; }
+.areas a { background:#f6f3ec; padding:22px; justify-content:space-between; border-radius:12px; }
+.areas a:hover { background:#efe8d9; }
+.store .editor input { padding:12px; }
+.store .editor form > div, .store .editor form > div > div { min-width:0; }
+.store .actions button { min-width:44px; }
+.store a { min-width:44px; }
+.store .live,.store .inactive { display:inline-block; }
+.store .actions button:disabled { cursor:default; }
+.store [role=status] { margin-top:12px; }
+
 body { color:#27241f; background:#f6f3ec; font-family:Arial,sans-serif; }
 main { display:grid; place-content:center; min-height:100svh; padding:24px 16px; }
 header { display:flex; align-items:center; justify-content:center; gap:12px; font-size:21px; font-weight:700; letter-spacing:-.6px; margin-bottom:26px; }

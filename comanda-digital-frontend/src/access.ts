@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { backend, cookieName, destination, identity } from "./session";
 
-export async function access(page: "login" | "change" | "home" | "admin") {
+export async function access(page: "login" | "change" | "home" | "admin" | "gestao") {
   const token = (await cookies()).get(cookieName)?.value;
   const response = token ? await backend("GET", "/auth/me", token).catch(() => null) : null;
   if (!token || response?.status === 401) {
