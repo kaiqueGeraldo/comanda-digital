@@ -1,5 +1,7 @@
 package br.com.comanda.identity;
 
+import br.com.comanda.shared.Errors;
+
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;

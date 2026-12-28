@@ -1,5 +1,7 @@
 package br.com.comanda.identity;
 
+import br.com.comanda.shared.Errors;
+
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

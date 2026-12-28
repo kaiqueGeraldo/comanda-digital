@@ -1,4 +1,4 @@
-package br.com.comanda.identity;
+package br.com.comanda.shared;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletResponse;
@@ -17,22 +17,22 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import tools.jackson.databind.ObjectMapper;
 
 @RestControllerAdvice
-class Errors {
+public class Errors {
     private static final Logger log = LoggerFactory.getLogger(Errors.class);
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record Problem(String code, String message, Map<String, String> fields) {}
+    public record Problem(String code, String message, Map<String, String> fields) {}
 
-    static final Problem INVALID = new Problem("INVALID_SESSION", "Sessão inválida. Entre novamente.", null);
-    static final Problem UNAVAILABLE = new Problem("UNAVAILABLE", "Serviço indisponível. Tente novamente.", null);
+    public static final Problem INVALID = new Problem("INVALID_SESSION", "Sessão inválida. Entre novamente.", null);
+    public static final Problem UNAVAILABLE = new Problem("UNAVAILABLE", "Serviço indisponível. Tente novamente.", null);
 
-    static void write(HttpServletResponse response, int status, Problem problem, ObjectMapper mapper) throws IOException {
+    public static void write(HttpServletResponse response, int status, Problem problem, ObjectMapper mapper) throws IOException {
         response.setStatus(status);
         response.setContentType("application/json");
         response.setHeader("Cache-Control", "no-store");
         mapper.writeValue(response.getOutputStream(), problem);
     }
 
-    static ResponseEntity<Problem> validation(Map<String, String> fields) {
+    public static ResponseEntity<Problem> validation(Map<String, String> fields) {
         return ResponseEntity.badRequest().body(new Problem("VALIDATION_ERROR", "Confira os dados informados.", fields));
     }
 
@@ -58,7 +58,7 @@ class Errors {
         return serverFailure(ex);
     }
 
-    static ResponseEntity<Problem> serverFailure(Exception ex) {
+    public static ResponseEntity<Problem> serverFailure(Exception ex) {
         // A mensagem e a cadeia de causas podem conter parâmetros da requisição ou do SQL.
         log.error("Falha no servidor ({})", ex.getClass().getName());
         if (ex instanceof DataAccessException || ex instanceof CannotCreateTransactionException) {

@@ -1,5 +1,7 @@
 package br.com.comanda.identity;
 
+import br.com.comanda.shared.Errors;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.util.Map;

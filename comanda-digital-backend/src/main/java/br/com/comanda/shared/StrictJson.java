@@ -1,4 +1,4 @@
-package br.com.comanda.identity;
+package br.com.comanda.shared;
 
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
