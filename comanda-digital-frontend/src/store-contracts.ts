@@ -42,7 +42,7 @@ const fields: Record<Resource,Rules> = {
     businessDayStart:matches(/^([01]\d|2[0-3]):[0-5]\d$/) },
 };
 
-function project(data: unknown, rules: Rules) {
+export function project(data: unknown, rules: Rules) {
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();
   const row = data as Record<string, unknown>;
   return Object.fromEntries(Object.entries(rules).map(([key,test]) => {
@@ -58,8 +58,8 @@ export function validStoreBody(resource: Resource, method: string, data: unknown
   return Object.keys(data as object).length === Object.keys(projected).length;
 }
 
-export async function validatedBody(request: Request, validate: (data:unknown) => boolean) {
-  const limit = 16384;
+export async function validatedBody(request: Request, validate: (data:unknown) => boolean, limit=16384, excess=()=>{}) {
+  if (Number(request.headers.get("content-length")) > limit) excess();
   if (Number(request.headers.get("content-length")) > limit || !request.body) return null;
   const reader = request.body.getReader();
   const decoder = new TextDecoder("utf-8",{fatal:true});
@@ -69,7 +69,7 @@ export async function validatedBody(request: Request, validate: (data:unknown) =
       const {value,done} = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > limit) { await reader.cancel(); return null; }
+      if (bytes > limit) { excess(); await reader.cancel(); return null; }
       raw += decoder.decode(value,{stream:true});
     }
     raw += decoder.decode();

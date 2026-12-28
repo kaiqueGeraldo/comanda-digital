@@ -24,7 +24,7 @@ it("preserva a sessão em falha do SSR e redireciona apenas sem cookie ou em 401
 it.each(["ADMIN","OWNER","WAITER","MANAGER","KITCHEN","CASHIER"] as const)("destino de %s e prioridade da troca",async role => {
   cookie.mockReturnValue({value:"test"});
   const user: Identity = {role,id:"1",name:"Ana",email:"test@example.test",tenantName:null,tenantId:null,mustChangePassword:false};
-  const target = role === "ADMIN" ? "/admin" : ["OWNER","MANAGER"].includes(role) ? "/gestao" : "/inicio";
+  const target = role === "ADMIN" ? "/admin" : ["OWNER","MANAGER"].includes(role) ? "/gestao" : role==="WAITER"?"/salao":role==="CASHIER"?"/caixa":"/cozinha";
   expect(destination(user)).toBe(target);
   vi.stubGlobal("fetch",async () => Response.json(user));
   await expect(access(role==="ADMIN"?"home":"admin")).rejects.toThrow(target);

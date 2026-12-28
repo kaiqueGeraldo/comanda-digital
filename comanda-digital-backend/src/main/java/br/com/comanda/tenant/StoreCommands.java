@@ -18,8 +18,13 @@ public record StoreCommands(JdbcTemplate jdbc, TransactionTemplate tx, TeamAccou
             "uq_table_label","TABLE_CONFLICT","uq_category_name","CATEGORY_CONFLICT","uq_product_name","PRODUCT_CONFLICT");
 
     public <T> T write(Account actor, UUID accountTarget, Supplier<T> work) {
+        return write(actor,accountTarget,work,false);
+    }
+
+    public <T> T write(Account actor, UUID accountTarget, Supplier<T> work, boolean boundLockWait) {
         try {
             return tx.execute(ignore -> {
+                if (boundLockWait) jdbc.execute("set local lock_timeout='7s'");
                 if (jdbc.queryForList("select id from tenant where id=? and active for share",
                         UUID.class,actor.tenantId()).isEmpty()) throw ApiFailure.revoked();
                 accounts.lock(actor,accountTarget);

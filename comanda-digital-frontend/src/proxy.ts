@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { backend, cookieName, destination, identity } from "./session";
+import { backend, cookieName, destination, permitted, identity } from "./session";
 
-export const config = { matcher: "/gestao/:path*" };
+export const config = { matcher: ["/gestao/:path*", "/salao/:path*", "/cozinha/:path*", "/caixa/:path*"] };
 
 function notice(status: number, title: string, href: string, label: string) {
   return new NextResponse(`<!doctype html><html lang="pt-BR"><meta charset="utf-8">
@@ -25,7 +25,7 @@ export async function proxy(req: NextRequest) {
         !["OWNER","MANAGER","ADMIN","WAITER","KITCHEN","CASHIER"].includes(user.role)) return retry();
     if (user.mustChangePassword) return redirect("/alterar-senha");
     const target = destination(user);
-    if (target !== "/gestao") return notice(403,"Acesso negado",target,"Voltar ao início");
+    if (!permitted(user,req.nextUrl.pathname.split("/")[1])) return notice(403,"Acesso negado",target,"Voltar ao início");
     return NextResponse.next();
   } catch {
     return retry();

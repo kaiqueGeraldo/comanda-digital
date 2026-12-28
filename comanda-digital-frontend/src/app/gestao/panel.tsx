@@ -22,6 +22,9 @@ export async function Panel({ area }: { area?: keyof typeof areas }) {
     <h1>{area ? areas[area] : "Gestão da loja"}</h1>
     {area ? <Management area={area} owner={owner} /> :
       <nav className="areas" aria-label="Gestão">{Object.entries(areas).map(([path,title]) =>
-        <a key={path} href={"/gestao/"+path}>{title}<span aria-hidden>→</span></a>)}</nav>}
+        <a key={path} href={"/gestao/"+path}>{title}<span aria-hidden>→</span></a>)}
+        <a href="/salao">Salão<span aria-hidden>→</span></a>
+        <a href="/cozinha">Cozinha<span aria-hidden>→</span></a>
+        <a href="/caixa">Caixa<span aria-hidden>→</span></a></nav>}
   </div>;
 }

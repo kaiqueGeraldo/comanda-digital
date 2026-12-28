@@ -186,10 +186,21 @@ class AdministrationTest extends ApiFixture {
                 join legacy.user_account u on u.tenant_id=t.id join legacy.audit_event a on a.actor_id=u.id order by t.id
                 """;
         var before=sql.queryForList(snapshot);
+        Flyway.configure().dataSource(dataSource).schemas("legacy").target("3").load().migrate();
+        sql.execute("""
+                insert into legacy.category(id,tenant_id,name) select gen_random_uuid(),id,'Bebidas' from legacy.tenant;
+                insert into legacy.product(id,tenant_id,category_id,name,type,destination)
+                select gen_random_uuid(),tenant_id,id,'Café','SIMPLE','BAR' from legacy.category;
+                insert into legacy.product_variant(id,tenant_id,product_id,price)
+                select gen_random_uuid(),tenant_id,id,6 from legacy.product
+                """);
+        String menu="select to_jsonb(p),to_jsonb(v) from legacy.product p join legacy.product_variant v on v.product_id=p.id order by p.id";
+        var catalog=sql.queryForList(menu);
         var upgrade = Flyway.configure().dataSource(dataSource).schemas("legacy").load();
         assertEquals(1,upgrade.migrate().migrationsExecuted);
         assertEquals(0,upgrade.migrate().migrationsExecuted);
         assertEquals(before,sql.queryForList(snapshot));
+        assertEquals(catalog,sql.queryForList(menu));
         assertEquals(2,count("legacy.user_account where version=0"));
         sql.update("update legacy.tenant_settings set service_fee_percentage=10,version=0");
         assertEquals(2,count("""

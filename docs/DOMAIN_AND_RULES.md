@@ -1,5 +1,9 @@
 # Domínio e regras do v1
 
+## Limite operacional do CD-004
+
+Na [demonstração](slices/CD-004.md), garçom, gerente e proprietário podem encerrar sem consumo, com motivo auditado e sem pagamentos. Solicitar conta exige consumo. Caixa, gerente e proprietário recebem somente o valor integral, sem turno ou taxa. A preferência de recebimento pelo garçom ainda não libera pagamento. A fila usa consulta periódica e continua disponível após a quitação. As demais regras deste documento descrevem também etapas posteriores do v1.
+
 ## Unidade e acesso
 
 Cada `tenant` representa uma unidade com nome de exibição, situação e fuso horário. `tenant_settings` guarda percentual padrão de serviço, `pizza_pricing_rule` (HIGHEST_PRICE), `allowWaiterCloseOrder` (false na API, `allow_waiter_close_order` no banco) e `business_day_start` (05:00).

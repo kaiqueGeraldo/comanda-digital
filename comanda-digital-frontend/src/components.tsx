@@ -2,6 +2,7 @@
 
 import { FormEvent, ReactNode, useId, useRef, useState } from "react";
 
+import { localKeys, save } from "./operations/model";
 import { destination } from "./session";
 
 type Problem = { message: string; fields?: Record<string,string> };
@@ -83,6 +84,7 @@ export function Logout() {
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const [pending,setPending]=useState(false);
   async function logout() {
     if (lock.current) return;
     lock.current = true;
@@ -91,6 +93,7 @@ export function Logout() {
     try {
       const response = await fetch("/api/auth/logout", { method: "POST" });
       if (response.status === 204 || response.status === 503) {
+        localKeys("cd4:").forEach(key=>save(key));
         window.location.replace(response.ok ? "/login" : "/login?aviso=saida");
         return;
       }
@@ -100,9 +103,10 @@ export function Logout() {
     setBusy(false);
   }
   return <>
-    <button className="exit" onClick={() => dialog.current?.showModal()}>Sair</button>
+    <button className="exit" onClick={() => {setPending(localKeys("cd4:").length>0);dialog.current?.showModal();}}>Sair</button>
     <dialog ref={dialog} aria-labelledby={titleId} onCancel={e => { if (busy) e.preventDefault(); }}>
       <h2 id={titleId}>Sair de todos os dispositivos?</h2>
+      {pending && <p>Há pendências locais. Sair apaga os rascunhos e as confirmações pendentes desta aba.</p>}
       {error && <p role="alert" className="error">Não foi possível sair. Tente novamente.</p>}
       <div className="flex gap-5 mt-5">
         <button disabled={busy} onClick={() => dialog.current?.close()}>Cancelar</button>

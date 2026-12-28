@@ -21,6 +21,21 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 class Security {
+    private static final String UUID_PATH="[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}";
+    private static final java.util.regex.Pattern ORDER_PATH=java.util.regex.Pattern.compile(
+            "/orders(?:/(?:tables|categories|products|ready-items|"+UUID_PATH+"(?:/(?:closing|reopen|cancel|batches|payments))?|items/"+
+            UUID_PATH+"/deliver))?|/kitchen/items(?:/"+UUID_PATH+"/advance)?");
+
+    private static Errors.Problem operationPath(HttpServletRequest request) {
+        String path=request.getRequestURI();
+        if (!ORDER_PATH.matcher(path).matches()) return new Errors.Problem("NOT_FOUND","Rota desconhecida.",null);
+        boolean collection=path.equals("/orders");
+        boolean command=path.matches(".*/(closing|reopen|cancel|batches|payments|advance|deliver)");
+        if (request.getMethod().equals("GET") && !command || request.getMethod().equals("POST") && (collection||command))
+            return null;
+        return new Errors.Problem("METHOD_NOT_ALLOWED","Método não permitido.",null);
+    }
+
     @Bean
     BCryptPasswordEncoder encoder() {
         return new BCryptPasswordEncoder(11);
@@ -47,6 +62,17 @@ class Security {
                         .requestMatchers(HttpMethod.POST, "/store/{resource:team|tables|categories|products}").hasAnyRole("OWNER","MANAGER")
                         .requestMatchers(HttpMethod.PUT, "/store/{resource:team|tables|categories|products}/{id}").hasAnyRole("OWNER","MANAGER")
                         .requestMatchers(HttpMethod.PATCH, "/store/{resource:team|tables|categories|products}/{id}/status").hasAnyRole("OWNER","MANAGER")
+                        .requestMatchers(HttpMethod.GET,"/orders/tables","/orders/categories","/orders/products","/orders/ready-items")
+                            .hasAnyRole("OWNER","MANAGER","WAITER")
+                        .requestMatchers(HttpMethod.GET,"/orders","/orders/{id:[a-fA-F0-9-]+}")
+                            .hasAnyRole("OWNER","MANAGER","WAITER","CASHIER")
+                        .requestMatchers(HttpMethod.POST,"/orders","/orders/{id}/batches","/orders/{id}/cancel","/orders/items/{id}/deliver")
+                            .hasAnyRole("OWNER","MANAGER","WAITER")
+                        .requestMatchers(HttpMethod.POST,"/orders/{id}/closing","/orders/{id}/reopen")
+                            .hasAnyRole("OWNER","MANAGER","WAITER","CASHIER")
+                        .requestMatchers(HttpMethod.POST,"/orders/{id}/payments").hasAnyRole("OWNER","MANAGER","CASHIER")
+                        .requestMatchers(HttpMethod.GET,"/kitchen/items").hasAnyRole("OWNER","MANAGER","KITCHEN")
+                        .requestMatchers(HttpMethod.POST,"/kitchen/items/{id}/advance").hasAnyRole("OWNER","MANAGER","KITCHEN")
                         .anyRequest().denyAll())
                 .exceptionHandling(c -> c
                         .authenticationEntryPoint((req, res, ex) -> Errors.write(res, 401, Errors.INVALID, mapper))
@@ -68,7 +94,7 @@ class Security {
         protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
                 throws ServletException, IOException {
             String path = req.getRequestURI();
-            if (path.startsWith("/store/")) res.setHeader("Cache-Control", "private, no-store");
+            if (path.startsWith("/store/") || path.startsWith("/orders") || path.startsWith("/kitchen/")) res.setHeader("Cache-Control", "private, no-store");
             if (!path.equals("/auth/login") && !path.equals("/health")) {
                 Account account;
                 try {
@@ -82,6 +108,13 @@ class Security {
                     if (account.mustChangePassword && !List.of("/auth/me", "/auth/logout", "/auth/change-password").contains(path)) {
                         Errors.write(res, 403, new Errors.Problem("PASSWORD_CHANGE_REQUIRED", "Altere sua senha.", null), mapper);
                         return;
+                    }
+                    if (path.equals("/orders") || path.startsWith("/orders/") || path.startsWith("/kitchen/")) {
+                        var error=operationPath(req);
+                        if (error!=null) {
+                            Errors.write(res,error.code().equals("NOT_FOUND")?404:405,error,mapper);
+                            return;
+                        }
                     }
                     SecurityContextHolder.getContext().setAuthentication(
                             UsernamePasswordAuthenticationToken.authenticated(account, null,

@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import type { APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { ordering, matrix } from "./ordering";
 import { checkPages, deniedStore, manage } from "./store";
 
 async function deniedCommands(api: APIRequestContext, origin:string, id:string, status:number) {
@@ -22,7 +23,7 @@ async function deniedCommands(api: APIRequestContext, origin:string, id:string, 
   }
 }
 
-test("sessões, administração de unidades e isolamento em 360 px e desktop", async ({ page, context, browser, baseURL }) => {
+test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px", async ({ page, context, browser, baseURL }) => {
   const email = process.env.ADMIN_EMAIL!;
   const first = process.env.ADMIN_PASSWORD!;
   const next = randomUUID();
@@ -165,6 +166,8 @@ test("sessões, administração de unidades e isolamento em 360 px e desktop", a
           "from user_account cross join unnest(array['MANAGER','WAITER','KITCHEN','CASHIER']) as roles(r) " +
           "where email='owner360@example.test';",
       });
+      await matrix(context.request,baseURL!,"admin");
+      await matrix(store.request,baseURL!,"owner");
       for (const role of ["manager","waiter","kitchen","cashier"]) {
         const profile = await browser.newContext({baseURL});
         const login = await profile.request.post("/api/auth/login",{
@@ -172,14 +175,19 @@ test("sessões, administração de unidades e isolamento em 360 px e desktop", a
         });
         expect(login.status()).toBe(200);
         await deniedCommands(profile.request,baseURL!,tenantId,403);
+        await matrix(profile.request,baseURL!,role);
         const client = await profile.newPage();
+        for (const [area,allowed] of Object.entries({salao:"waiter",cozinha:"kitchen",caixa:"cashier"})) {
+          const result=await client.goto("/"+area);
+          expect(result?.status()).toBe(role==="manager"||role===allowed?200:403);
+        }
         await client.goto("/admin/empresas");
-        await expect(client).toHaveURL(role==="manager"?/gestao$/:/inicio$/);
+        await expect(client).toHaveURL(role==="manager"?/gestao$/:role==="waiter"?/salao$/:role==="kitchen"?/cozinha$/:/caixa$/);
         await expect(client.getByText(display+" Sul")).toBeVisible();
         if (role!=="manager") await deniedStore(profile.request,baseURL!,403);
         for (const viewport of [360,1280]) {
           await client.setViewportSize({width:viewport,height:800});
-          await checkPages(client,role==="manager"?200:403,"/inicio");
+          await checkPages(client,role==="manager"?200:403,role==="waiter"?"/salao":role==="kitchen"?"/cozinha":"/caixa");
         }
         if (role==="manager") {
           await client.goto("/gestao/configuracoes");
@@ -188,6 +196,7 @@ test("sessões, administração de unidades e isolamento em 360 px e desktop", a
         }
         await profile.close();
       }
+      await ordering(browser,baseURL!,fresh,store.request);
     }
     const disable = row.getByText("Desativar");
     await disable.click();

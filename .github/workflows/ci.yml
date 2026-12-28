@@ -1,4 +1,4 @@
-name: CD-003
+name: CD-004
 on: [push, pull_request]
 permissions:
   contents: read
@@ -31,6 +31,6 @@ jobs:
           npm test
           npm run build
           npx playwright install --with-deps chromium --only-shell
-      - name: Ambiente descartável, reinício e jornadas desktop e móvel
+      - name: Ambiente descartável, reinício e jornadas em celular, tablet e desktop
         shell: pwsh
         run: ./testar-e2e.ps1

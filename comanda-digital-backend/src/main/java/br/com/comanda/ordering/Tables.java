@@ -1,5 +1,6 @@
 package br.com.comanda.ordering;
 
+import br.com.comanda.shared.ApiFailure;
 import br.com.comanda.tenant.*;
 import jakarta.validation.constraints.*;
 import java.util.*;
@@ -20,6 +21,12 @@ class Tables extends StoreCollection<Tables.Create,Tables.Update> {
 
     protected void validateCreate(Create input) { text(input.label,"label",50); }
     protected void validateUpdate(Update input) { text(input.label,"label",50); }
+
+    protected void transition(UUID tenant, UUID id, boolean active, Map<String,Object> current) {
+        if (!active && Orders.hasActiveOrder(commands.jdbc(),tenant,id))
+            throw new ApiFailure(409,"TABLE_IN_USE","Encerre a comanda antes de desativar a mesa.");
+        super.transition(tenant,id,active,current);
+    }
 
     protected void insert(UUID tenant, UUID id, Create input, String ignored) {
         commands.jdbc().update("insert into dining_table (tenant_id,id,label,capacity) values (?,?,?,?)",

@@ -52,6 +52,7 @@ class Tokens {
                     .filter(a -> a.role.equals(jwt.getClaim("role").asString()))
                     .filter(a -> Objects.toString(a.identity().tenantId(), "global").equals(jwt.getClaim("tenant_id").asString()))
                     .filter(a -> Objects.equals(a.authVersion, jwt.getClaim("auth_version").asLong()))
+                    .map(a -> { a.expiresAt = jwt.getExpiresAtAsInstant(); return a; })
                     .orElse(null);
         } catch (JWTVerificationException | IllegalArgumentException e) {
             return null;

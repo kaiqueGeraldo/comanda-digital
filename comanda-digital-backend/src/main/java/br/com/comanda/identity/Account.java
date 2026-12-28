@@ -18,6 +18,12 @@ public class Account {
     long version;
     @ManyToOne(fetch = FetchType.LAZY) Tenant tenant;
 
+    @Transient java.time.Instant expiresAt;
+    public void checkExpiry() {
+        if (expiresAt == null || !expiresAt.isAfter(java.time.Instant.now()))
+            throw br.com.comanda.shared.ApiFailure.revoked();
+    }
+
     public UUID id() { return id; }
     public UUID tenantId() { return tenant.id(); }
     public String role() { return role; }
