@@ -1,0 +1,71 @@
+import { test, expect } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+
+test("primeiro acesso, troca, retorno e saída global", async ({ page, context, browser, baseURL }) => {
+  const email = process.env.ADMIN_EMAIL!;
+  const first = process.env.ADMIN_PASSWORD!;
+  const next = randomUUID();
+  await page.goto("/inicio");
+  await expect(page).toHaveURL(/\/login$/);
+  const denied = await context.request.post("/api/auth/login", {
+    headers: { Origin: "https://example.invalid" }, data: {},
+  });
+  expect(denied.status()).toBe(403);
+  expect((await denied.json()).code).toBe("INVALID_ORIGIN");
+  const login = async (password: string) => {
+    await page.getByLabel("E-mail").fill(email);
+    await page.keyboard.press("Tab");
+    await page.keyboard.type(password);
+    await page.keyboard.press("Enter");
+  };
+  await login("incorreta");
+  await expect(page.locator("form").getByRole("alert")).toContainText("inválidos");
+  await login(first);
+  await expect(page).toHaveURL(/alterar-senha$/);
+  const back = page.getByRole("link", { name: "Voltar ao início" });
+  await expect(back).toHaveCount(0);
+  const cookie = (await context.cookies()).find(c => c.name === "cd_session");
+  expect(cookie?.httpOnly && cookie.path === "/" && cookie.sameSite === "Lax").toBe(true);
+  expect(cookie?.secure).toBe(process.env.CD_E2E_DEV !== "1");
+  await page.goto("/inicio");
+  await expect(page).toHaveURL(/alterar-senha$/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByLabel("Senha atual", { exact: true }).fill(first);
+  const field = page.getByLabel("Nova senha", { exact: true });
+  await field.fill("curta");
+  await field.press("Enter");
+  await expect(page.locator("form").getByRole("alert")).toBeVisible();
+  await expect(field).toBeFocused();
+  await field.fill(next);
+  await field.press("Enter");
+  await expect(page.getByRole("status")).toContainText("Senha alterada");
+  expect((await context.cookies()).some(c => c.name === "cd_session")).toBe(false);
+  await login(first);
+  await expect(page.locator("form").getByRole("alert")).toContainText("inválidos");
+  await login(next);
+  await expect(page).toHaveURL(/inicio$/);
+  await page.reload();
+  await expect(page.getByText("Administrador global")).toBeVisible();
+  await page.getByRole("link", { name: "Alterar senha" }).click();
+  await expect(back).toBeVisible();
+  expect(await back.evaluate(link => link.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  await back.click();
+  await expect(page).toHaveURL(/inicio$/);
+  const other = await browser.newContext({ baseURL });
+  const session = await other.request.post("/api/auth/login", { headers: { Origin: baseURL! }, data: { email, password: next } });
+  expect(session.status()).toBe(200);
+  expect(Object.keys(await session.json()).sort()).toEqual(
+    ["email","id","mustChangePassword","name","role","tenantId"]);
+  expect((await other.request.get("/api/auth/me")).status()).toBe(200);
+  await page.getByRole("button", { name: "Sair" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await page.getByRole("button", { name: "Sair" }).click();
+  await page.getByText("Confirmar saída").click();
+  await expect(page).toHaveURL(/login$/);
+  expect((await context.cookies()).some(c => c.name === "cd_session")).toBe(false);
+  await page.goto("/inicio");
+  await expect(page).toHaveURL(/\/login$/);
+  expect((await other.request.get("/api/auth/me")).status()).toBe(401);
+  await other.close();
+});

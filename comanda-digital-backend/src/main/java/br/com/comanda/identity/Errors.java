@@ -1,0 +1,69 @@
+package br.com.comanda.identity;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import tools.jackson.databind.ObjectMapper;
+
+@RestControllerAdvice
+class Errors {
+    private static final Logger log = LoggerFactory.getLogger(Errors.class);
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Problem(String code, String message, Map<String, String> fields) {}
+
+    static final Problem INVALID = new Problem("INVALID_SESSION", "Sessão inválida. Entre novamente.", null);
+    static final Problem UNAVAILABLE = new Problem("UNAVAILABLE", "Serviço indisponível. Tente novamente.", null);
+
+    static void write(HttpServletResponse response, int status, Problem problem, ObjectMapper mapper) throws IOException {
+        response.setStatus(status);
+        response.setContentType("application/json");
+        response.setHeader("Cache-Control", "no-store");
+        mapper.writeValue(response.getOutputStream(), problem);
+    }
+
+    static ResponseEntity<Problem> validation(Map<String, String> fields) {
+        return ResponseEntity.badRequest().body(new Problem("VALIDATION_ERROR", "Confira os dados informados.", fields));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<Problem> invalid(MethodArgumentNotValidException ex) {
+        var fields = new LinkedHashMap<String, String>();
+        ex.getBindingResult().getFieldErrors().forEach(e -> fields.put(e.getField(), "Confira este campo."));
+        return validation(fields);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<Problem> malformed() {
+        return validation(null);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    ResponseEntity<Problem> unsupported() {
+        return ResponseEntity.status(415).body(new Problem("UNSUPPORTED_MEDIA_TYPE", "Envie os dados em JSON.", null));
+    }
+
+    @ExceptionHandler(Exception.class)
+    ResponseEntity<Problem> failure(Exception ex) {
+        return serverFailure(ex);
+    }
+
+    static ResponseEntity<Problem> serverFailure(Exception ex) {
+        // A mensagem e a cadeia de causas podem conter parâmetros da requisição ou do SQL.
+        log.error("Falha no servidor ({})", ex.getClass().getName());
+        if (ex instanceof DataAccessException || ex instanceof CannotCreateTransactionException) {
+            return ResponseEntity.status(503).body(UNAVAILABLE);
+        }
+        return ResponseEntity.status(500).body(new Problem("INTERNAL_ERROR", "Erro interno. Tente novamente.", null));
+    }
+}

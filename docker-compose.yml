@@ -1,0 +1,31 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: comanda
+      POSTGRES_USER: comanda
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "comanda", "-d", "comanda"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  api:
+    build: ./comanda-digital-backend
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8180:8180"
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/comanda
+      DB_USER: comanda
+      DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET}
+      JWT_TTL_HOURS: ${JWT_TTL_HOURS:-12}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+volumes:
+  data:

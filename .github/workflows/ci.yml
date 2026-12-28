@@ -1,0 +1,36 @@
+name: CD-001
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: API e PostgreSQL via Testcontainers
+        working-directory: comanda-digital-backend
+        run: sh mvnw -B clean verify
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: comanda-digital-frontend/package-lock.json
+      - name: Verificar frontend
+        working-directory: comanda-digital-frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+          npx playwright install --with-deps chromium --only-shell
+      - name: Ambiente descartável, reinício e jornada mobile
+        shell: pwsh
+        run: ./testar-e2e.ps1

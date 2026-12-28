@@ -1,0 +1,38 @@
+# Configuração local e credenciais
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.jks
+
+# Java e Maven
+target/
+*.class
+*.log
+
+# Next.js, Node e testes
+node_modules/
+.next/
+out/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+next-env.d.ts
+.vercel/
+
+# Dados locais
+pgdata/
+*.dump
+*.backup
+
+# IDE e sistema
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
