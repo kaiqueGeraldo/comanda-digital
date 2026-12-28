@@ -58,7 +58,8 @@ class AuthController {
     }
 
     @PostMapping("/logout")
-    ResponseEntity<?> logout(@AuthenticationPrincipal Account account) {
+    ResponseEntity<?> logout(@AuthenticationPrincipal Account account, @RequestBody(required = false) byte[] body) {
+        if (body != null && body.length != 0) return Errors.validation(null);
         return mutationResult(accounts.revokeSession(account.id, account.authVersion));
     }
 

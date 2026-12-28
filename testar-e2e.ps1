@@ -2,13 +2,24 @@
 param([switch]$Desenvolvimento)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
-$keys = 'DB_PASSWORD','JWT_SECRET','ADMIN_EMAIL','ADMIN_PASSWORD','COMPOSE_PROJECT_NAME','CD_E2E_DEV'
+$keys = 'DB_PASSWORD','JWT_SECRET','ADMIN_EMAIL','ADMIN_PASSWORD','COMPOSE_PROJECT_NAME','CD_E2E_DEV','CD_API_PORT','CD_WEB_PORT'
 $server = $null
 $previous = @{}
 foreach ($key in $keys) { $previous[$key] = [Environment]::GetEnvironmentVariable($key) }
-$project = 'cd001-test-' + [guid]::NewGuid().ToString('N')
+$project = 'cd002-test-' + [guid]::NewGuid().ToString('N')
 try {
     $env:COMPOSE_PROJECT_NAME = $project
+    $api = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $web = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try {
+        $api.Start()
+        $web.Start()
+        $env:CD_API_PORT = $api.LocalEndpoint.Port
+        $env:CD_WEB_PORT = if ($Desenvolvimento) { 3100 } else { $web.LocalEndpoint.Port }
+    } finally {
+        $api.Stop()
+        $web.Stop()
+    }
     $env:DB_PASSWORD = [guid]::NewGuid().ToString('N')
     $env:JWT_SECRET = [guid]::NewGuid().ToString('N')
     $env:ADMIN_EMAIL = 'admin@example.test'

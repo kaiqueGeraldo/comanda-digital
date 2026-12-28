@@ -2,6 +2,8 @@
 
 import { FormEvent, ReactNode, useId, useRef, useState } from "react";
 
+import { destination } from "./session";
+
 type Problem = { message: string; fields?: Record<string,string> };
 
 export function Field({ name, label, error }: { name: string; label: string; error?: string }) {
@@ -44,7 +46,7 @@ export function SessionForm({ change = false, requiredChange, notice }: {
       });
       if (response.ok || (change && response.status === 401)) {
         window.location.replace(change ? (response.ok ? "/login?aviso=senha" : "/login")
-          : (await response.json()).mustChangePassword ? "/alterar-senha" : "/inicio");
+          : destination(await response.json()));
         return;
       }
       const failure: Problem = await response.json();

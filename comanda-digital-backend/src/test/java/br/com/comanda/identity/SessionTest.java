@@ -5,86 +5,15 @@ import com.auth0.jwt.algorithms.Algorithm;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
-import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.context.*;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.web.bind.annotation.*;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
-@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
-@ExtendWith(OutputCaptureExtension.class)
-@Import(SessionTest.Probe.class)
-class SessionTest {
-    static final PostgreSQLContainer db = new PostgreSQLContainer("postgres:17-alpine");
-    static final String secret = UUID.randomUUID().toString();
-    static final String first = UUID.randomUUID().toString();
-    static final String email = "admin@example.test";
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry r) {
-        db.start();
-        r.add("DB_URL", db::getJdbcUrl);
-        r.add("DB_USER", db::getUsername);
-        r.add("DB_PASSWORD", db::getPassword);
-        r.add("JWT_SECRET", () -> secret);
-        r.add("ADMIN_EMAIL", () -> email);
-        r.add("ADMIN_PASSWORD", () -> first);
-    }
-
-    @RestController
-    static class Probe {
-        @GetMapping("/probe") String resource() { return "privado"; }
-    }
-
-    @Autowired MockMvc mvc;
-    @Autowired ObjectMapper json;
-    @Autowired JdbcTemplate sql;
-    @Autowired Accounts accounts;
-    @Autowired Bootstrap bootstrap;
-    @Autowired PasswordEncoder encoder;
-    @Autowired DataSource dataSource;
-
-    String login(String address, String password, int status) throws Exception {
-        var result = mvc.perform(post("/auth/login").contentType("application/json")
-                .content(json.writeValueAsString(Map.of("email", address, "password", password))))
-                .andExpect(status().is(status)).andReturn().getResponse();
-        var body = json.readTree(result.getContentAsByteArray());
-        if (status == 401) {
-            assertEquals("INVALID_CREDENTIALS", body.get("code").asString());
-            return body.get("message").asString();
-        }
-        return "Bearer " + body.get("token").asString();
-    }
-
-    void change(String token, String current, String next, int status) throws Exception {
-        mvc.perform(post("/auth/change-password").header("Authorization", token).contentType("application/json")
-                .content(json.writeValueAsString(Map.of("currentPassword", current, "newPassword", next))))
-                .andExpect(status().is(status));
-    }
-
-    void refused(String token) throws Exception {
-        mvc.perform(get("/auth/me").header("Authorization", token)).andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("INVALID_SESSION"));
-    }
-
+class SessionTest extends ApiFixture {
     @Test void lifecycle(CapturedOutput output) throws Exception {
         mvc.perform(get("/health")).andExpect(status().isOk());
         var admin = accounts.findByEmail(email).orElseThrow();
@@ -138,8 +67,8 @@ class SessionTest {
 
     private Account pendingOwner() {
         UUID tenant = UUID.randomUUID(), id = UUID.randomUUID();
-        sql.update("insert into tenant values (?, 'Unidade', true)", tenant);
-        sql.update("insert into user_account values (?, ?, 'Teste', ?, ?, 'OWNER', true, true, 0)",
+        sql.update("insert into tenant (id,name,active,display_name,slug,timezone) values (?, 'Unidade', true,'Unidade',gen_random_uuid()::text,'America/Manaus')", tenant);
+        sql.update("insert into user_account (id,tenant_id,name,email,password_hash,role,active,must_change_password,auth_version) values (?, ?, 'Teste', ?, ?, 'OWNER', true, true, 0)",
                 id, tenant, id + "@example.test", encoder.encode(first));
         return accounts.findById(id).orElseThrow();
     }
@@ -215,9 +144,9 @@ class SessionTest {
 
     @Test void isolation() throws Exception {
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
-        sql.update("insert into tenant values (?, 'A', true), (?, 'B', true)", a, b);
+        sql.update("insert into tenant (id,name,active,display_name,slug,timezone) values (?, 'A', true,'A','a','America/Manaus'), (?, 'B', true,'B','b','America/Manaus')", a, b);
         String hash = encoder.encode(first);
-        String insert = "insert into user_account values (?, ?, 'Teste', ?, ?, ?, true, false, 0)";
+        String insert = "insert into user_account (id,tenant_id,name,email,password_hash,role,active,must_change_password,auth_version) values (?, ?, 'Teste', ?, ?, ?, true, false, 0)";
         assertThrows(DataIntegrityViolationException.class, () -> sql.update(insert, UUID.randomUUID(), a, "x", hash, "ADMIN"));
         assertThrows(DataIntegrityViolationException.class, () -> sql.update(insert, UUID.randomUUID(), null, "x", hash, "OWNER"));
         for (String role : List.of("OWNER", "MANAGER", "WAITER", "CASHIER", "KITCHEN")) {
@@ -239,6 +168,6 @@ class SessionTest {
         assertEquals(generic, login(email, "incorrect", 401));
         assertEquals(generic, login("owner@example.test", first, 401));
         assertEquals(generic, login("kitchen@example.test", first, 401));
-        assertEquals(1, sql.queryForObject("select count(*) from flyway_schema_history where success", Integer.class));
+        assertEquals(2, sql.queryForObject("select count(*) from flyway_schema_history where success", Integer.class));
     }
 }

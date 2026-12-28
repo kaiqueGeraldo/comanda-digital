@@ -4,13 +4,14 @@ import { GET, POST } from "../src/app/api/[...path]/route";
 
 const origin = "http://localhost:3100";
 const fetchApi = vi.fn();
-const identity = { id: "1", name: "Ana", email: "a@example.test", tenantId: null, role: "ADMIN", mustChangePassword: true };
+const identity = { id: "1", name: "Ana", email: "a@example.test", tenantId: null, tenantName: null, role: "ADMIN", mustChangePassword: true };
 
 function request(path: string, method = "POST", source = origin, cookie = "", payload?: object) {
   const route = method === "GET" ? GET : POST;
   return route(new NextRequest(origin + "/api/" + path, {
     method, headers: { ...(source ? { origin: source } : {}), cookie, Authorization: "Bearer browser" },
-    body: method === "POST" ? JSON.stringify(payload ?? { email: identity.email, password: "test-only", tenantId: "other" }) : undefined,
+    body: method === "GET" ? undefined : JSON.stringify(payload ?? (path === "auth/logout" ? undefined
+      : { email: identity.email, password: "test-only" })),
   }));
 }
 
@@ -68,7 +69,7 @@ it.each([204, 401])("troca de senha filtra a entrada e expira o cookie em %i", a
   fetchApi.mockResolvedValue(new Response(null, { status }));
   const passwords = { currentPassword: "current", newPassword: "replacement" };
   const res = await request("auth/change-password", "POST", origin, "cd_session=server",
-    { ...passwords, role: "ADMIN", tenantId: "other", token: "browser" });
+    passwords);
   const [url, options] = fetchApi.mock.calls[0];
   expect(url).toBe("http://api/auth/change-password");
   expect(options.headers.Authorization).toBe("Bearer server");
@@ -103,4 +104,99 @@ it("preserva erro interno sem expor detalhes da API", async () => {
   const res = await request("auth/me", "GET", "", "cd_session=server");
   expect(res.status).toBe(500);
   expect(await res.json()).toEqual({ code: "INTERNAL_ERROR", message: "Erro interno. Tente novamente." });
+});
+
+const id = "01234567-1234-1234-1234-123456789abc";
+const endpoint = "admin/tenants/" + id;
+const session = "cd_session=server";
+
+it("preserva o 415 da API com a mensagem pública de formato inválido", async () => {
+  fetchApi.mockResolvedValueOnce(Response.json({ code:"UNSUPPORTED_MEDIA_TYPE", message:"private" }, { status:415 }));
+  const response = await request("auth/login");
+  expect(response.status).toBe(415);
+  expect(await response.json()).toEqual({ code:"UNSUPPORTED_MEDIA_TYPE", message:"Envie os dados em JSON." });
+});
+
+it("consulta o resumo por GET e projeta somente os totais", async () => {
+  const totals = { totalTenants:3, activeTenants:2, inactiveTenants:1 };
+  fetchApi.mockResolvedValueOnce(Response.json({ ...totals, internal:"private" }));
+  const response = await request("admin/summary", "GET", "", session);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(totals);
+  expect(fetchApi).toHaveBeenCalledWith("http://api/admin/summary", expect.objectContaining({ method:"GET" }));
+});
+
+it("rejeita parâmetros extras no resumo antes de chamar a API", async () => {
+  const response = await request("admin/summary?page=0", "GET", "", session);
+  expect(response.status).toBe(400);
+  expect((await response.json()).code).toBe("VALIDATION_ERROR");
+  expect(fetchApi).not.toHaveBeenCalled();
+});
+
+it("rejeita corpo não vazio na saída sem encerrar a sessão", async () => {
+  const response = await request("auth/logout", "POST", origin, session, { role:"ADMIN" });
+  expect(response.status).toBe(400);
+  expect((await response.json()).code).toBe("VALIDATION_ERROR");
+  expect(response.cookies.get("cd_session")).toBeUndefined();
+  expect(fetchApi).not.toHaveBeenCalled();
+});
+
+const details = { name:"Teste",displayName:"Teste",slug:"teste",timezone:"America/Manaus" };
+const owner = { name:"Ana", email:"a@example.test", temporaryPassword:"sentinel-password" };
+const unit = { ...details,id,active:true,version:0,createdAt:"now",updatedAt:"now" };
+const mutations = [
+  ["POST","admin/tenants",{...details,owner}],
+  ["PUT",endpoint,{...details,version:0}],
+  ["PATCH",endpoint+"/status",{active:false,version:0}],
+] as const;
+
+it("reconstrói cada comando, exige origem exata e projeta campos públicos", async () => {
+  for (const [method,path,body] of mutations) {
+    for (const source of ["", origin+".evil"])
+      expect((await request(path,method,source,session,body)).status).toBe(403);
+    expect((await request(path,method,origin,session,{...body,role:"ADMIN"})).status).toBe(400);
+    expect((await request(path,"DELETE",origin,session)).status).toBe(405);
+    expect(fetchApi).not.toHaveBeenCalled();
+    fetchApi.mockResolvedValueOnce(Response.json({...unit,owner,token:"private"},{status:method==="POST"?201:200}));
+    const response = await request(path,method,origin,session,body);
+    expect(await response.json()).toEqual(unit);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const [url,options] = fetchApi.mock.calls[0];
+    expect(url).toEqual("http://api/"+path);
+    expect(options).toMatchObject({method,redirect:"error",cache:"no-store"});
+    expect(options.headers).toEqual({Authorization:"Bearer server","Content-Type":"application/json"});
+    expect(JSON.stringify(JSON.parse(options.body)) === JSON.stringify(body)).toBe(true);
+    fetchApi.mockReset();
+  }
+});
+
+it("recusa segmentos ambíguos, coerções e paginação inválida sem chamar a API", async () => {
+  for (const key of ["1-2-3-4-5",id+"%2f",id+"%2E",id+"x",id+"/other"])
+    expect((await request("admin/tenants/"+key,"PUT",origin,session)).status).toBe(404);
+  for (const query of ["size=1&size=1","tenantId=x","page=21474837","size=101","size=0","page=1.5"])
+    expect((await request("admin/tenants?"+query,"GET",origin,session)).status).toBe(400);
+  for (const data of [{active:"false",version:0},{active:false,version:"0"},{active:0,version:0},{version:1}])
+    expect((await request(endpoint+"/status","PATCH",origin,session,data)).status).toBe(400);
+  for (const data of [{...details,owner:{...owner,role:"ADMIN"}},{...details,name:1,owner}])
+    expect((await request("admin/tenants","POST",origin,session,data)).status).toBe(400);
+  expect((await request("auth/login","POST",origin,"",{email:"a",password:"b",role:"x"})).status).toBe(400);
+  expect(fetchApi).not.toHaveBeenCalled();
+});
+
+it("pagina, preserva sessão em conflitos e não ecoa detalhes nem os registra", async () => {
+  const log = vi.spyOn(console,"error");
+  try {
+    fetchApi.mockResolvedValueOnce(Response.json({items:[{...unit,owner}],page:1,size:1,totalElements:2,token:"private"}));
+    const result = await request("admin/tenants?page=1&size=1","GET",origin,session);
+    expect(await result.json()).toEqual({items:[unit],page:1,size:1,totalElements:2});
+    expect(fetchApi.mock.calls[0][0]).toBe("http://api/admin/tenants?page=1&size=1");
+    for (const [status,code] of [[403,"FORBIDDEN"],[409,"TENANT_CONFLICT"],[503,"UNAVAILABLE"]] as const) {
+      fetchApi.mockResolvedValueOnce(Response.json({code,message:owner.temporaryPassword},{status}));
+      const response = await request("admin/tenants","POST",origin,session,{...details,owner});
+      expect(response.status).toBe(status);
+      expect(response.cookies.get("cd_session")).toBeUndefined();
+      expect((await response.text()).includes(owner.temporaryPassword)).toBe(false);
+    }
+    expect(log).not.toHaveBeenCalled();
+  } finally { log.mockRestore(); }
 });

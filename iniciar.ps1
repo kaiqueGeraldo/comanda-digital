@@ -2,6 +2,7 @@
 param([switch]$SomenteBackend, [switch]$Reinstalar)
 $ErrorActionPreference = 'Stop'
 $previous = @{}
+$apiPort = if ($env:CD_API_PORT) { [int]$env:CD_API_PORT } else { 8180 }
 Push-Location $PSScriptRoot
 try {
     if (!$SomenteBackend) {
@@ -39,9 +40,9 @@ try {
     if ($LASTEXITCODE) { throw 'Inicie o Docker Desktop e confira o acesso ao motor.' }
     docker compose up -d --build --wait --wait-timeout 180
     if ($LASTEXITCODE) {
-        throw 'Banco ou API indisponivel. Confira porta 8180, DB_PASSWORD, JWT_SECRET (32 bytes) e ADMIN_EMAIL e ADMIN_PASSWORD no primeiro acesso. Consulte docker compose logs api.'
+        throw "Banco ou API indisponivel. Confira porta $apiPort, DB_PASSWORD, JWT_SECRET (32 bytes) e ADMIN_EMAIL e ADMIN_PASSWORD no primeiro acesso. Consulte docker compose logs api."
     }
-    Write-Host 'API pronta em http://localhost:8180/health'
+    Write-Host "API pronta em http://localhost:$apiPort/health"
     if (!$SomenteBackend) {
         Set-Location comanda-digital-frontend
         # As credenciais da API nao devem chegar aos processos do npm e do Next.
@@ -49,7 +50,7 @@ try {
             $previous[$key] = [Environment]::GetEnvironmentVariable($key)
             [Environment]::SetEnvironmentVariable($key, $null)
         }
-        $env:API_URL = 'http://127.0.0.1:8180'
+        $env:API_URL = "http://127.0.0.1:$apiPort"
         $env:APP_ORIGIN = 'http://localhost:3100'
         if ($Reinstalar -or !(Test-Path -LiteralPath node_modules -PathType Container)) {
             npm.cmd ci

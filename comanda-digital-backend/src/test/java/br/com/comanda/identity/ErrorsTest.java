@@ -13,6 +13,8 @@ class ErrorsTest {
     @Test void separatesFailuresWithoutLoggingExceptionMessages(CapturedOutput output) {
         String sensitive = UUID.randomUUID().toString();
         var unavailable = Errors.serverFailure(new DataAccessResourceFailureException(sensitive));
+        var integrity = Errors.serverFailure(new org.springframework.dao.DataIntegrityViolationException(sensitive));
+        assertFalse(integrity.getBody().toString().contains(sensitive));
         var internal = Errors.serverFailure(new IllegalStateException(sensitive));
         assertEquals(503, unavailable.getStatusCode().value());
         assertEquals("UNAVAILABLE", unavailable.getBody().code());

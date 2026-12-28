@@ -6,7 +6,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "user_account")
-class Account {
+public class Account {
     @Id UUID id;
     String name;
     String email;
@@ -17,13 +17,16 @@ class Account {
     long authVersion;
     @ManyToOne(fetch = FetchType.LAZY) Tenant tenant;
 
+    public UUID id() { return id; }
+    public String role() { return role; }
+
     boolean enabled() {
         return active && (tenant == null || tenant.active());
     }
 
     Identity identity() {
-        return new Identity(id, name, email, role, tenant == null ? null : tenant.id(), mustChangePassword);
+        return new Identity(id, name, email, role, tenant == null ? null : tenant.id(), tenant == null ? null : tenant.displayName(), mustChangePassword);
     }
 }
 
-record Identity(UUID id, String name, String email, String role, UUID tenantId, boolean mustChangePassword) {}
+record Identity(UUID id, String name, String email, String role, UUID tenantId, String tenantName, boolean mustChangePassword) {}

@@ -10,7 +10,7 @@ Sistema web para atendimento em restaurantes. Cada unidade é um tenant. Para de
 
 ## Limites de trabalho
 
-- Implementação autorizada apenas para a [especificação CD-001](docs/slices/CD-001.md). Não criar ADRs ou specs futuras nesta etapa.
+- Implementação autorizada apenas para a [especificação CD-002](docs/slices/CD-002.md). Não criar ADRs ou specs futuras nesta etapa.
 - Ao implementar, trabalhar no slice autorizado, incluindo testes e atualização dos documentos afetados. Registrar decisões em aberto sem transformá-las em requisitos.
 - V1 em réplica única, online. Fora do escopo estão outbox, worker de publicação, Kafka, operação totalmente offline, desconto manual, cortesia, integração fiscal, TEF e drivers de impressão.
 

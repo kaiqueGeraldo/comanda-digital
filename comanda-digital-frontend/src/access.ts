@@ -1,16 +1,19 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { backend, cookieName, identity } from "./session";
+import { backend, cookieName, destination, identity } from "./session";
 
-export async function access(page: "login" | "change" | "home") {
+export async function access(page: "login" | "change" | "home" | "admin") {
   const token = (await cookies()).get(cookieName)?.value;
-  const response = token ? await backend("/auth/me", token).catch(() => null) : null;
-  if (!response?.ok) {
+  const response = token ? await backend("GET", "/auth/me", token).catch(() => null) : null;
+  if (!token || response?.status === 401) {
     if (page !== "login") redirect("/login");
     return null;
   }
-  const user = identity(await response.json());
-  if (user.mustChangePassword && page !== "change") redirect("/alterar-senha");
-  if (page === "login") redirect("/inicio");
+  if (!response?.ok) return null;
+  const user = await response.json().then(identity).catch(() => null);
+  if (!user) return null;
+  if (page === "change") return user;
+  const target = destination(user);
+  if (target !== (page === "home" ? "/inicio" : "/" + page)) redirect(target);
   return user;
 }

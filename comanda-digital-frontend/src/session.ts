@@ -5,17 +5,22 @@ export type Identity = {
   email: string;
   role: "ADMIN" | "OWNER" | "MANAGER" | "WAITER" | "CASHIER" | "KITCHEN";
   tenantId: string | null;
+  tenantName: string | null;
   mustChangePassword: boolean;
 };
 
-export function identity({ id, name, email, role, tenantId, mustChangePassword }: Identity): Identity {
-  return { id, name, email, role, tenantId, mustChangePassword };
+export function destination(user: Identity) {
+  return user.mustChangePassword ? "/alterar-senha" : user.role === "ADMIN" ? "/admin" : "/inicio";
 }
 
-export function backend(path: string, token?: string, body?: object) {
+export function identity({ id, name, email, role, tenantId, tenantName, mustChangePassword }: Identity): Identity {
+  return { id, name, email, role, tenantId, tenantName, mustChangePassword };
+}
+
+export function backend(method: string, path: string, token?: string, body?: object) {
   const base = process.env.API_URL?.replace(/\/+$/, "");
   return fetch(base + path, {
-    method: path === "/auth/me" ? "GET" : "POST",
+    method,
     headers: {
       ...(token ? { Authorization: "Bearer " + token } : {}),
       ...(body ? { "Content-Type": "application/json" } : {}),

@@ -26,3 +26,38 @@ a { display:inline-flex; align-items:center; }
 .error { color:#a01919; font-size:14px; margin-top:6px; }
 [aria-invalid=true] { border-color:#a01919; }
 [role=status] { margin-bottom:20px; background:#f3f1e8; padding:12px; border-radius:8px; }
+
+section:has(.admin) { width:min(1100px,calc(100vw - 32px)); }
+main:has(.admin) { align-content:start; padding-top:clamp(24px,6vh,72px); }
+.admin nav,.toolbar,.actions { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 20px; }
+.admin nav:first-child { border-bottom:1px solid #e5e1d8; padding-bottom:14px; margin-bottom:12px; color:#645f56; }
+.admin .exit { margin:0; }
+.admin button { min-width:44px; }
+.toolbar { margin:20px 0 28px; }
+.totals { display:grid; gap:16px; grid-template-columns:repeat(3,1fr); }
+.totals div { background:#f6f3ec; border-radius:14px; padding:18px 24px; }
+.totals dt { margin:0; font-size:1rem; }
+.totals dd { font-size:2.5rem; font-variant-numeric:tabular-nums; }
+.totals div:nth-child(2),.live { background:#e4f3ea; color:#19573c; }
+.live,.inactive { padding:6px 10px; border-radius:20px; font-weight:600; font-size:.9rem; }
+.inactive { color:#655344; background:#f3eee7; }
+.admin table { text-align:left; width:100%; table-layout:fixed; margin-bottom:12px; }
+.admin td,.admin th { padding:14px 8px; border-bottom:1px solid #e5e1d8; }
+.admin tbody th { font-weight:400; }
+.admin thead { background:#f6f3ec; }
+.admin th:last-child { width:190px; }
+.editor { width:min(560px,calc(100vw - 32px)); max-height:90svh; }
+.editor fieldset,.editor form { display:grid; gap:16px; min-width:0; grid-template-columns:minmax(0,1fr); }
+.editor form { margin-top:20px; }
+.editor legend { font-weight:bold; margin:8px 0 12px; }
+.editor input { padding:12px; min-width:0; }
+.editor fieldset p { font-size:.9rem; color:#645f56; }
+.editor .actions { justify-content:flex-end; }
+@media (max-width:800px) {
+  .totals { grid-template-columns:1fr; }
+  .admin table,.admin tbody,.admin tr,.admin td,.admin th { display:block; width:100%; }
+  .admin thead { position:absolute; clip-path:inset(50%); height:1px; width:1px; overflow:hidden; }
+  .admin tr { padding:14px; border:1px solid #dedbd3; border-radius:14px; margin-bottom:14px; }
+  .admin td,.admin th { padding:6px 0; border:none; }
+  .admin td[data-label]::before { content:attr(data-label) " · "; color:#645f56; }
+}
