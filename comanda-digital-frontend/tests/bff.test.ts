@@ -194,6 +194,7 @@ it("pagina, preserva sessão em conflitos e não ecoa detalhes nem os registra",
       fetchApi.mockResolvedValueOnce(Response.json({code,message:owner.temporaryPassword},{status}));
       const response = await request("admin/tenants","POST",origin,session,{...details,owner});
       expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toContain("no-store");
       expect(response.cookies.get("cd_session")).toBeUndefined();
       expect((await response.text()).includes(owner.temporaryPassword)).toBe(false);
     }

@@ -16,6 +16,7 @@ it("exclui Etc/ e SystemV/ das sugestões de fuso horário", async () => {
   try {
     const { Editor: ZoneEditor } = await import("../src/app/admin/editor");
     const { container } = render(<ZoneEditor action={{type:"create"}} refresh={vi.fn()} cancel={vi.fn()} />);
+    expect(screen.getByRole("dialog",{name:"Cadastrar unidade"})).toBe(container.querySelector("dialog"));
     const options = container.querySelectorAll<HTMLOptionElement>("#zones option");
     expect(Array.from(options, option => option.value)).toEqual(["America/Manaus"]);
   } finally {

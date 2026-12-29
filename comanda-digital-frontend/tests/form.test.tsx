@@ -31,6 +31,9 @@ it("alterna visibilidade pelo teclado", async () => {
   await user.tab();
   await user.keyboard("{Enter}");
   expect(screen.getByLabelText("Senha").getAttribute("type")).toBe("text");
+  expect(document.activeElement).toBe(screen.getByRole("button",{name:"Ocultar senha"}));
+  await user.keyboard("{Enter}");
+  expect(screen.getByLabelText("Senha").getAttribute("type")).toBe("password");
 });
 
 it("foca o primeiro campo inválido na ordem da tela", async () => {

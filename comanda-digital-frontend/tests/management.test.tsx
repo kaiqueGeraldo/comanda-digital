@@ -62,3 +62,12 @@ it("limita opções, bloqueia duplo envio e descarta a senha após timeout",asyn
   expect(password.value.length).toBe(0);
   expect(screen.queryByText("Salvar")).toBeNull();
 });
+
+it("expõe o estado por texto e mantém a ação na linha certa",async()=>{
+  vi.stubGlobal("fetch",async()=>Response.json({items:[{label:"01",capacity:4,id:"1",active:true}],page:0,size:20,totalElements:1}));
+  render(<Management area="mesas" owner/>);
+  const row=(await screen.findByRole("rowheader",{name:"01"})).closest("tr");
+  expect(row?.textContent).toContain("Ativo");
+  expect(row?.textContent).toContain("Desativar");
+  expect(row?.textContent).not.toMatch(/Livre|Ocupada/);
+});

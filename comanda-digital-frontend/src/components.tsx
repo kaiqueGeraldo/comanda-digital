@@ -1,5 +1,7 @@
 "use client";
 
+import { Eye, EyeOff, LockKeyhole, Mail, LogOut } from "lucide-react";
+import { Button, Input } from "./components/ui";
 import { FormEvent, ReactNode, useId, useRef, useState } from "react";
 
 import { localKeys, save } from "./operations/model";
@@ -12,19 +14,20 @@ export function Field({ name, label, error }: { name: string; label: string; err
   const password = name !== "email";
   return <div>
     <label htmlFor={name}>{label}</label>
-    <div className="relative">
-      <input id={name} name={name} required type={!password ? "email" : visible ? "text" : "password"}
+    <div className="field">
+      {password?<LockKeyhole/>:<Mail/>}
+      <Input id={name} name={name} required type={!password ? "email" : visible ? "text" : "password"}
         autoComplete={!password ? "username" : name === "newPassword" ? "new-password" : "current-password"}
         aria-invalid={!!error} aria-describedby={error ? name + "-error" : undefined} />
       {password && <button type="button" className="reveal" aria-label={(visible ? "Ocultar " : "Mostrar ") + label.toLowerCase()}
-        onClick={() => setVisible(!visible)}>{visible ? "Ocultar" : "Mostrar"}</button>}
+        onClick={() => setVisible(!visible)}>{visible ? <EyeOff/> : <Eye/>}</button>}
     </div>
     {error && <p className="error" id={name + "-error"}>{error}</p>}
   </div>;
 }
 
 export function Submit({ busy, children }: { busy: boolean; children: ReactNode }) {
-  return <button className="primary" disabled={busy} aria-busy={busy}>{busy ? "Aguarde…" : children}</button>;
+  return <Button type="submit" disabled={busy} aria-busy={busy}>{busy ? "Aguarde…" : children}</Button>;
 }
 
 export function SessionForm({ change = false, requiredChange, notice }: {
@@ -103,7 +106,7 @@ export function Logout() {
     setBusy(false);
   }
   return <>
-    <button className="exit" onClick={() => {setPending(localKeys("cd4:").length>0);dialog.current?.showModal();}}>Sair</button>
+    <button className="exit" onClick={() => {setPending(localKeys("cd4:").length>0);dialog.current?.showModal();}}><LogOut/>Sair</button>
     <dialog ref={dialog} aria-labelledby={titleId} onCancel={e => { if (busy) e.preventDefault(); }}>
       <h2 id={titleId}>Sair de todos os dispositivos?</h2>
       {pending && <p>Há pendências locais. Sair apaga os rascunhos e as confirmações pendentes desta aba.</p>}

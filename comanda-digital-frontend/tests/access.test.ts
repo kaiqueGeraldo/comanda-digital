@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { access } from "../src/access";
-import { destination, type Identity } from "../src/session";
+import { destination, permitted, type Identity } from "../src/session";
 
 const cookie = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => ({ cookies:async () => ({ get:cookie }) }));
@@ -29,6 +29,8 @@ it.each(["ADMIN","OWNER","WAITER","MANAGER","KITCHEN","CASHIER"] as const)("dest
   vi.stubGlobal("fetch",async () => Response.json(user));
   await expect(access(role==="ADMIN"?"home":"admin")).rejects.toThrow(target);
   expect(await access("change")).toEqual(user);
+  expect(permitted(user,target.slice(1))).toBe(true);
   user.mustChangePassword = true;
+  expect(permitted(user,target.slice(1))).toBe(false);
   await expect(access("admin")).rejects.toThrow("/alterar-senha");
 });

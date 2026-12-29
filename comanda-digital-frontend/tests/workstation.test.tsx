@@ -20,6 +20,7 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();});
 
 async function submit() {
+  if(!screen.queryByText("Enviar pedido"))fireEvent.click(await screen.findByText(/Ver carrinho/));
   await waitFor(()=>expect((screen.getByText("Enviar pedido") as HTMLButtonElement).disabled).toBe(false),{timeout:4000});
   fireEvent.click(screen.getByText("Enviar pedido"));
   await screen.findByRole("dialog");
@@ -29,6 +30,7 @@ async function submit() {
 it("limita a quantidade na aba e ignora valores negativos em rascunhos antigos",async()=>{
   vi.stubGlobal("fetch",async()=>page([{id,price:"6.00",name:"Café",destination:"BAR"}]));
   render(<Cart storage={draft} version={0} epoch={0} act={vi.fn()} disabled={false} changed={vi.fn()}/>);
+  fireEvent.click(screen.getByText(/Ver carrinho/));
   const input=screen.getByLabelText("Quantidade");
   fireEvent.change(input,{target:{value:"-1"}});
   await screen.findByText("Total estimado R$ 0,00");
@@ -76,6 +78,7 @@ it("preserva o rascunho na disputa, usa nova revisão e nova chave apenas depois
   await submit();
   const alert=await screen.findByText("Revise");
   await waitFor(()=>expect(document.activeElement).toBe(alert));
+  fireEvent.click(screen.getByText(/Ver carrinho/));
   await screen.findByText(/A comanda mudou. Revise/);
   expect(sent).toHaveLength(1);
   expect((screen.getByLabelText("Observação") as HTMLInputElement).value).toBe(line.notes);
@@ -100,6 +103,7 @@ it("revalida 25 produtos em uma consulta e reconfirma o preço do último",async
     return Response.json({items,page:0,size:50,totalElements:items.length});
   });
   render(<Cart storage={draft} version={0} epoch={0} act={vi.fn()} disabled={false} changed={vi.fn()}/>);
+  fireEvent.click(screen.getByText(/Ver carrinho/));
   await screen.findByText("Novo total R$ 302,00");
   expect(queries).toHaveLength(1);
   expect(queries[0].get("size")).toBe("50");
@@ -117,7 +121,41 @@ it("não restaura dados de outro usuário e avisa antes de limpar a aba",async()
   await screen.findByText("Nenhum resultado.");
   expect(screen.queryByText(/Retomar rascunho/)).toBeNull();
   expect(screen.queryByLabelText("Observação")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Minha conta"));
   fireEvent.click(screen.getByText("Sair"));
   await screen.findByText(/pendências locais/);
-  expect(api).toHaveBeenCalledTimes(1);
+  expect(api.mock.calls).toHaveLength(2);
+  expect(api.mock.calls.map(call=>(call as unknown[])[0])).toEqual(["/api/orders/tables?page=0","/api/orders/ready-items?page=0"]);
+});
+
+it("preserva o foco da busca ao atualizar e bloqueia a confirmação que ficou obsoleta",async()=>{
+  let version=0;
+  const api=vi.fn(async(url:string,options:RequestInit)=>{
+    if(options.method==="POST") throw new Error("Envio inesperado");
+    if(url.endsWith("/orders/"+id)) return Response.json({orderId:id,number:"123456789",tableLabel:"01",
+      serviceType:"TABLE",status:"OPEN",subtotal:"0.00",version,items:[]});
+    if(url.includes("ids=")) return page([{id,price:"6.00",name:"Café",destination:"BAR"}]);
+    return page([]);
+  });
+  vi.stubGlobal("fetch",api);
+  render(<Workstation area="salao" user={user}/>);
+  const search=await screen.findByRole("searchbox");
+  search.focus();
+  fireEvent.change(search,{target:{value:"café"}});
+  fireEvent(document,new Event("visibilitychange"));
+  await waitFor(()=>expect(api.mock.calls.filter(([path])=>path.endsWith("/orders/"+id)).length).toBeGreaterThan(1));
+  expect(document.activeElement).toBe(search);
+  expect((search as HTMLInputElement).value).toBe("café");
+  fireEvent.click(screen.getByText(/Ver carrinho/));
+  await waitFor(()=>expect(screen.getByText("Enviar pedido").matches(":disabled")).toBe(false));
+  fireEvent.click(screen.getByText("Enviar pedido"));
+  const confirm=screen.getByText("Confirmar");
+  expect(confirm.matches(":disabled")).toBe(false);
+  version++;
+  fireEvent(document,new Event("visibilitychange"));
+  await screen.findByText(/A comanda mudou. Volte/);
+  expect(confirm.matches(":disabled")).toBe(true);
+  fireEvent.click(confirm);
+  expect(api.mock.calls.some(([,options])=>options.method==="POST")).toBe(false);
+  expect(JSON.parse(sessionStorage.getItem(draft)!).lines).toEqual([line]);
 });

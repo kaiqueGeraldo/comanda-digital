@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Logout } from "../../components";
+import { Shell } from "../../components/shell";
+import { Toast, Badge } from "../../components/ui";
 import type { Page, Summary, Tenant } from "../../contracts";
 import { Editor, type Operation } from "./editor";
 
@@ -28,7 +29,7 @@ function Units({ data, open, go }: {
         <th scope="row"><strong>{unit.displayName}</strong><br />{unit.name}</th>
         <td data-label="Slug">{unit.slug}</td>
         <td data-label="Fuso">{unit.timezone}</td>
-        <td><span className={unit.active ? "live" : "inactive"}>{unit.active ? "Ativa" : "Inativa"}</span></td>
+        <td><Badge state={unit.active?"ACTIVE":"INACTIVE"}>{unit.active ? "Ativa" : "Inativa"}</Badge></td>
         <td><div className="actions">{actions(unit)}</div></td>
       </tr>)}</tbody>
     </table>
@@ -76,22 +77,18 @@ export function Dashboard({ name, companies = false }: { name: string; companies
     heading.current?.focus();
   }
 
-  return <div className="admin">
-    <nav aria-label="Conta"><span>{name} · <strong>Administrador global</strong></span>
-      <div className="actions"><a href="/alterar-senha">Alterar senha</a><Logout /></div>
-    </nav>
-    {companies && <a href="/admin">← Voltar ao resumo</a>}
+  return <Shell user={{name,role:"ADMIN"}} path={companies?"/admin/empresas":"/admin"}>
     <div className="toolbar">
-      <h1 ref={heading} tabIndex={-1}>{companies ? "Unidades" : "Resumo de unidades"}</h1>
+      <div><h1 ref={heading} tabIndex={-1}>{companies ? "Unidades" : "Resumo de unidades"}</h1><p className="subtitle">{companies?"Gerencie os dados e o acesso das unidades.":"Acompanhe a situação das unidades cadastradas."}</p></div>
       {companies ? <button className="primary" disabled={!data} onClick={() => open({type:"create"})}>Cadastrar unidade</button>
         : <a className="primary" href="/admin/empresas">Gerenciar unidades</a>}
     </div>
-    {notice && <p role="status">{notice}</p>}
+    {notice && <Toast>{notice}</Toast>}
     {data === undefined ? <p role="status">Carregando…</p> : !data ? <>
       <p role="alert">Não foi possível carregar os dados.</p>
       <button onClick={() => reload(page)}>Tentar novamente</button>
     </> : "items" in data ? <Units data={data} open={open} go={reload} /> : <Totals data={data} />}
     {operation && <Editor action={operation} cancel={() => open(undefined)}
       refresh={message => reload(operation.type === "create" ? 0 : page, message)} />}
-  </div>;
+  </Shell>;
 }

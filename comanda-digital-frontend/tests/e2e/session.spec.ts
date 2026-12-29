@@ -29,6 +29,7 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
   const next = randomUUID();
   await page.goto("/inicio");
   await expect(page).toHaveURL(/\/login$/);
+  await page.screenshot({path:test.info().outputPath("login.png")});
   await deniedCommands(context.request,baseURL!,randomUUID(),401);
   await deniedStore(context.request,baseURL!,401);
   const denied = await context.request.post("/api/auth/login", {
@@ -75,7 +76,8 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
   await login(next);
   await expect(page).toHaveURL(/admin$/);
   await page.reload();
-  await expect(page.getByText("Administrador global")).toBeVisible();
+  await page.getByRole("button",{name:"Abrir menu"}).click();
+  await expect(page.getByText("Administrador global").filter({visible:true})).toBeVisible();
   await page.getByRole("link", { name: "Alterar senha" }).click();
   await expect(back).toBeVisible();
   expect(await back.evaluate(link => link.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
@@ -151,7 +153,8 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
     await expect(local).toHaveURL(/gestao$/);
     await local.goto("/admin");
     await expect(local).toHaveURL(/gestao$/);
-    await expect(local.getByText(display + " Sul")).toBeVisible();
+    await expect(local.getByText(display + " Sul").filter({visible:true})).toBeVisible();
+    await local.screenshot({path:test.info().outputPath("gestao-"+width+".png")});
     await expect(local.locator("body")).not.toContainText(/[a-f0-9]{8}-[a-f0-9]{4}-/i);
     const { tenantId } = await (await store.request.get("/api/auth/me")).json();
     await deniedCommands(store.request,baseURL!,tenantId,403);
@@ -183,9 +186,9 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
         }
         await client.goto("/admin/empresas");
         await expect(client).toHaveURL(role==="manager"?/gestao$/:role==="waiter"?/salao$/:role==="kitchen"?/cozinha$/:/caixa$/);
-        await expect(client.getByText(display+" Sul")).toBeVisible();
+        await expect(client.getByText(display+" Sul").filter({visible:true})).toBeVisible();
         if (role!=="manager") await deniedStore(profile.request,baseURL!,403);
-        for (const viewport of [360,1280]) {
+        for (const viewport of [360,820,1280]) {
           await client.setViewportSize({width:viewport,height:800});
           await checkPages(client,role==="manager"?200:403,role==="waiter"?"/salao":role==="kitchen"?"/cozinha":"/caixa");
         }
@@ -206,7 +209,8 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
     await disable.click();
     await dialog.getByText("Confirmar").click();
     await expect(row.getByText("Inativa")).toBeVisible();
-    await page.getByText("Voltar ao resumo").click();
+    if(width<1024) await page.getByRole("button",{name:"Abrir menu"}).click();
+    await page.getByRole("link",{name:"Visão geral"}).click();
     await expect(page.locator(".totals div").filter({hasText:"Inativas"}).locator("dd")).toHaveText("1");
     await page.getByText("Gerenciar unidades").click();
     await row.getByText("Ativar",{exact:true}).click();
@@ -215,7 +219,8 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
     await local.reload();
     await expect(local).toHaveURL(/login$/);
     await store.close();
-    await page.getByText("Voltar ao resumo").click();
+    if(width<1024) await page.getByRole("button",{name:"Abrir menu"}).click();
+    await page.getByRole("link",{name:"Visão geral"}).click();
     await expect(page.locator(".totals div").filter({hasText:"Inativas"}).locator("dd")).toHaveText("0");
   }
   const other = await browser.newContext({ baseURL });

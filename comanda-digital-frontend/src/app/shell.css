@@ -1,0 +1,49 @@
+.shell aside {display:none}
+.workspace {padding:clamp(16px,3vw,48px)}
+.mobile-bar {background:var(--surface);padding:6px 12px;border-bottom:1px solid var(--border);height:60px}
+.mobile-bar strong,.top>strong {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.drawer {margin:0 auto 0 0;height:100dvh;max-height:100dvh;width:min(312px,90%);border-radius:0;padding:16px}
+.sidebar {display:flex;flex-direction:column;gap:20px;flex:1}
+.sidebar nav,.sidebar footer,dialog footer {display:grid;gap:4px}
+.sidebar h3 {font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--secondary);margin:0 12px 6px}
+.unit,.profile {background:var(--canvas);padding:12px;border-radius:12px;font-size:14px;font-weight:650}
+.sidebar a,footer a,footer .exit {justify-content:start;padding:10px 12px;color:var(--secondary);width:100%}
+.sidebar a[aria-current],.sidebar a:hover,footer .exit {background:var(--tint);color:var(--hover)}
+footer .exit {background:transparent}
+.sidebar footer {margin-top:auto;padding-top:16px;border-top:1px solid var(--border)}
+.profile p {font-size:12px;font-weight:500}
+.profile>svg {width:28px;height:28px}
+.workspace>h2,.workspace nav>h2 {margin:28px 0 14px}
+.shortcuts,.totals {display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+.shortcuts a {display:block;color:var(--ink);padding:22px}
+.shortcuts a:hover {border-color:var(--primary);box-shadow:0 8px 24px #0f172a0a}
+.shortcuts .row {color:var(--muted);margin-bottom:22px}
+.shortcuts span {display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:var(--tint);color:var(--primary)}
+.shortcuts strong {font-size:17px}
+.shortcuts p {font-size:14px;font-weight:500;margin-top:6px}
+.totals dd {font-size:36px}
+.totals div:nth-child(2) dd {color:var(--success)}
+.toolbar {margin-bottom:18px}
+.toolbar select {width:auto;margin:0 0 0 6px}
+.toolbar button {order:1}
+.toolbar .subtitle {margin-bottom:0}
+.settings {margin-top:16px}
+.settings dd {font-size:16px;padding-bottom:16px}
+.workspace table {width:100%;table-layout:fixed;text-align:left;border-collapse:separate;border-spacing:0;padding:0;overflow:hidden;font-size:14px}
+.workspace th,.workspace td {padding:14px 10px;border-bottom:1px solid var(--border)}
+.workspace thead {background:#f1f5f9;color:var(--secondary);font-size:13px}
+.workspace th:last-child {width:198px;text-align:right;padding-right:22px}
+.workspace td button:first-child {color:var(--ink);border:1px solid var(--border)}
+nav[aria-label="Paginação"] {justify-content:center;margin-top:12px;font-size:14px}
+@media(max-width:800px){
+  .shell .workspace table,.workspace tbody,.workspace tr,.workspace td,.workspace th {display:block;width:100%;border:0;padding:0;background:transparent;box-shadow:none}
+  .workspace thead {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+  .workspace tr {padding:16px;border:1px solid var(--border);border-radius:16px;margin-bottom:12px;background:var(--surface)}
+  .workspace td,.workspace th {padding:5px 0}
+  .workspace td[data-label]::before {content:attr(data-label) " · ";color:var(--secondary)}
+}
+@media(min-width:1024px){
+  .shell aside {position:fixed;inset:0 auto 0 0;width:256px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:24px 16px;gap:24px;overflow:auto}
+  .workspace {margin-left:256px}
+  .mobile-bar.mobile-bar {display:none}
+}

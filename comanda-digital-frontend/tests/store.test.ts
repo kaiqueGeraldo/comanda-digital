@@ -118,10 +118,12 @@ it("proxy distingue expiração, troca obrigatória, timeout e negação antes d
   for (let i=0;i<2;i++) {
     const retry=await proxy(req);
     expect(retry.status).toBe(503);
+    expect(retry.headers.get("cache-control")).toBe("private, no-store");
     expect(retry.headers.has("set-cookie")).toBe(false);
     expect(await retry.text()).toContain("Tentar novamente");
   }
   const denied=await proxy(req);
   expect(denied.status).toBe(403);
+  expect(denied.headers.get("cache-control")).toBe("private, no-store");
   expect(await denied.text()).not.toContain("private");
 });

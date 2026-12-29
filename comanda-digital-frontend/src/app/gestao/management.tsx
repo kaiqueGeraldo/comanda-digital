@@ -1,5 +1,7 @@
 "use client";
 
+import { Badge, Toast, Select, EmptyState } from "../../components/ui";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import type { Resource } from "../../store-contracts";
 import { type Action, type Page, type Row, roles, names, rules, destinations, localized } from "./model";
@@ -14,7 +16,7 @@ export function Management({ area, owner }: {area:string; owner:boolean}) {
   const [toast,announce] = useState("");
   const props = {owner,revision,open:(next:Action) => { announce(""); open(next); }};
   return <>
-    {toast && <p role="status">{toast}</p>}
+    {toast && <Toast>{toast}</Toast>}
     {area === "configuracoes" ? <Settings {...props} /> : area === "cardapio" ? <>
       <h2>Categorias</h2><Collection {...props} resource="categories" />
       <h2>Produtos</h2><Collection {...props} resource="products" />
@@ -33,7 +35,9 @@ function Settings({revision,owner,open}: Props) {
   if (!row) return notice;
   return <>
     <p className="subtitle">As preferências serão aplicadas quando os fluxos de atendimento e caixa estiverem disponíveis.</p>
-    <dl>
+    <div className="actions">{owner ? <button className="primary" onClick={() => open({resource:"settings",row})}>Editar configurações</button> :
+      <p className="subtitle">Somente o proprietário pode editar as configurações.</p>}</div>
+    <dl className="settings">
       <dt>Unidade</dt><dd>{row.displayName}</dd>
       <dt>Fuso horário</dt><dd>{row.timezone}</dd>
       <dt>Taxa de serviço (%)</dt><dd>{localized(row.serviceFeePercentage)}%</dd>
@@ -41,8 +45,7 @@ function Settings({revision,owner,open}: Props) {
       <dt>Permitir que o garçom receba e feche a comanda</dt><dd>{row.allowWaiterCloseOrder?"Sim":"Não"}</dd>
       <dt>Início do dia operacional</dt><dd>{row.businessDayStart}</dd>
     </dl>
-    {owner ? <button className="primary mt-6" onClick={() => open({resource:"settings",row})}>Editar configurações</button> :
-      <p className="subtitle">Somente o proprietário pode editar as configurações.</p>}
+
   </>;
 }
 
@@ -58,14 +61,14 @@ function Collection({resource,revision,open}: Props & {resource:Exclude<Resource
   const headers = columns[resource];
   return <>
     <div className="toolbar">
-      <button className="primary" onClick={() => open({resource})}>Cadastrar {names[resource]}</button>
-      <label>Situação <select value={filter} onChange={e => {setFilter(e.target.value);setPage(0);}}>
+      <button className="primary" onClick={() => open({resource})}><Plus/>Cadastrar {names[resource]}</button>
+      <label>Situação <Select value={filter} onChange={e => {setFilter(e.target.value);setPage(0);}}>
         <option value="">Todas</option><option value="true">Ativos</option><option value="false">Inativos</option>
-      </select></label>
+      </Select></label>
     </div>
     {notice}
     {data && <>
-      {!data.items.length ? <p>Nenhum cadastro nesta página.</p> :
+      {!data.items.length ? <EmptyState>Nenhum cadastro nesta página.</EmptyState> :
         <table aria-label={listTitles[resource]}><thead><tr>
           <th>{resource === "tables" ? "Identificação" : "Nome"}</th>
           {headers.map(title => <th key={title}>{title}</th>)}<th>Situação</th><th>Ações</th>
@@ -75,7 +78,7 @@ function Collection({resource,revision,open}: Props & {resource:Exclude<Resource
           return <tr key={row.id}>
             <th scope="row">{row.label ?? row.name}</th>
             {values.map((value,i) => <td key={headers[i]} data-label={headers[i]}>{value}</td>)}
-            <td><span className={row.active?"live":"inactive"}>{row.active?"Ativo":"Inativo"}</span>
+            <td><Badge state={row.active?"ACTIVE":"INACTIVE"}>{row.active?"Ativo":"Inativo"}</Badge>
               {row.active && row.categoryActive === false && <p>Indisponível por categoria inativa</p>}</td>
             <td>{row.role !== "OWNER" && <div className="actions">
               <button onClick={() => open({resource,row})}>Editar</button>

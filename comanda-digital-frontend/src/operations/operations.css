@@ -1,0 +1,109 @@
+.workspace:has(.ops) {padding:0}
+.ops,.detail {display:flex;flex-direction:column;height:100dvh;min-height:0}
+.top,.floor-nav,.tabs,.step,.tables small,.methods label {display:flex;align-items:center;gap:6px}
+.top,.floor-nav {background:var(--surface);padding:6px 12px;border-bottom:1px solid var(--border)}
+.top h1 {font-size:20px;margin-right:12px}
+.top button {color:var(--ink)}
+.sync {margin-left:auto;flex:none}
+.sync span {width:9px;height:9px;border-radius:50%;background:var(--muted)}
+.sync [data-sync=ok] {background:#059669}
+.sync [data-sync=failed] {background:#ef4444}
+.floor-nav {order:1;border-top:1px solid var(--border);padding-bottom:max(6px,env(safe-area-inset-bottom))}
+.floor-nav button {flex:1;flex-direction:column;gap:3px;position:relative;color:var(--secondary);font-size:12px}
+.floor-nav b {position:absolute;top:0;left:58%;border-radius:16px;color:white;background:var(--primary);padding:1px 6px}
+.floor-nav [aria-pressed=true],.tabs [aria-pressed=true],.methods label:has(:checked) {background:var(--tint);color:var(--hover);border-color:var(--primary)}
+.tabs {overflow:auto;scrollbar-width:thin;flex:none}
+.tabs button {border:1px solid var(--border);border-radius:24px;background:var(--surface);color:var(--ink);flex:none;padding:8px 14px}
+.split {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-height:0;flex:1}
+.scroll {overflow-y:auto;overscroll-behavior:contain;min-height:0;flex:1}
+.listing,.detail {padding:12px}
+.listing>*+* {margin-top:12px}
+.tables,.tickets,.methods {display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.tables button,.listing .summary {width:100%;text-align:left;align-items:start;flex-direction:column;color:var(--ink);padding:14px;gap:10px}
+.tables strong {font-size:19px;max-width:100%}
+.tables small,.product small {color:var(--secondary);font-weight:600;font-size:12px}
+.tables svg {width:16px}
+.listing button.card:is(:hover,[aria-pressed=true]) {border-color:var(--primary);background:var(--tint)}
+.summary>* {width:100%;flex-wrap:wrap}
+.selected .listing,.selected .floor-nav,.caixa .split>.empty,.caixa .split:has(.receipt) .listing {display:none}
+.detail {background:var(--surface);gap:8px;height:auto;border-left:1px solid var(--border);padding-bottom:max(12px,env(safe-area-inset-bottom))}
+.detail .back {align-self:start;padding:0}
+.detail>strong {font-size:18px;letter-spacing:-.03em}
+.order-title .badge {flex:none}
+.detail>.field {margin-top:0;flex:none}
+.detail>.scroll {min-height:100px}
+.detail {overflow-y:auto}
+.detail .bag {position:sticky;bottom:0}
+.ops .check {min-height:44px}
+.caixa .entry p {color:var(--secondary)}
+.caixa .entry strong {font-size:16px}
+.ops .pending {margin:4px 12px}
+.ops .pending button {color:var(--warning);background:white}
+.cozinha [role=alert] {color:#fecaca}
+.cozinha .pending button {color:#78350f}
+.ops .summary strong,.tables strong {overflow-wrap:anywhere}
+.cozinha .top>.tabs {max-width:100%}
+.detail .order-title {max-height:15dvh;overflow:auto;flex:none}
+.order-title h2 {font-size:18px}
+.detail>.tabs:not(.categories) {background:var(--canvas);padding:3px;border-radius:12px}
+.detail>.tabs:not(.categories) button {flex:1;border-radius:10px;border:none}
+.categories button {max-width:80%}
+.detail section h3 {margin:12px 0}
+.product,.entry {padding:12px 0;border-bottom:1px solid var(--border)}
+.product p {font-weight:700;margin-top:5px}
+.product small {background:var(--canvas);padding:4px 6px;border-radius:6px}
+.quick {flex:none;text-align:right}
+.step {background:var(--tint);border-radius:14px;width:fit-content;font-weight:700}
+.step input {max-width:86px;text-align:center}
+.sheet .step {margin:12px 0}
+.bag {justify-content:space-between;flex:none}
+.bag small {display:block}
+.entry {margin-bottom:12px}
+.methods label {border:1px solid var(--border);border-radius:14px;padding:12px;flex-wrap:wrap;cursor:pointer}
+.receipt {align-self:center;text-align:center;margin:14px}
+.receipt>* {margin:12px auto}
+.receipt svg {color:var(--success)}
+.tickets {grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px}
+.tickets .production {display:flex;flex-direction:column;gap:16px;overflow:hidden;padding:20px}
+.production .row {background:var(--success-bg);color:var(--success);margin:-20px -20px 0;padding:14px 20px}
+.production p {background:var(--warning-bg);color:var(--warning);border-radius:10px;padding:14px;font-weight:750}
+.production .primary {margin-top:auto}
+.cozinha {--canvas:#09090b;--surface:#18181b;--border:#27272a;--ink:#fff;--secondary:#e4e4e7;--tint:#3f3f46;--hover:white;background:var(--canvas);color:white}
+.cozinha .top {flex-wrap:wrap}
+.cozinha .tabs [aria-pressed=true],.cozinha .primary {background:white;color:#09090b;border-color:white}
+.cozinha .production {font-size:20px}
+.cozinha .production h3 {font-size:28px}
+.cozinha .production p {background:#fde68a;color:#422006}
+.cozinha .production button {font-size:19px;min-height:60px}
+.PENDING .row {background:#3f3f46;color:white}
+.IN_PROGRESS .row {background:#fbbf24;color:#18181b}
+.IN_PROGRESS .primary {background:#6ee7b7;color:#022c22}
+@media(max-width:767px){
+  .top h1:not(.caixa h1) {display:none}
+  .cozinha .tabs {order:1;width:100%}
+  .salao .listing>.tabs button {font-size:13px;padding-inline:9px}
+  .sync {padding-inline:6px}
+  .sync small {font-size:11px}
+  .salao .detail {padding-top:4px;gap:5px}
+  .salao .detail .field {margin-top:0}
+  .salao .detail .categories:empty {display:none}
+  .ops .toast {font-size:13px;padding:6px 12px}
+}
+@media(max-width:1023px){.caixa {height:calc(100dvh - 60px)}}
+@media(min-width:768px){
+  .listing,.detail {padding:20px}
+  .tables {grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+  .caixa .split {grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+  .caixa .split>.listing,.caixa .split:has(.receipt) .listing {display:block}
+  .caixa .split>.empty {display:grid}
+}
+@media(min-width:1024px){
+  .floor-nav,.selected .floor-nav {display:flex;order:0;justify-content:center}
+  .floor-nav button {flex:0 1 155px;flex-direction:row;font-size:15px}
+  .floor-nav b {position:static}
+  .tables {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .salao.selected .split {grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+  .salao.selected .listing {display:block}
+  .salao.selected .tables {grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+  .detail {padding-inline:28px}
+}

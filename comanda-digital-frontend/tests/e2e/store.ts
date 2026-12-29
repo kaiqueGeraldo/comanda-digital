@@ -75,8 +75,16 @@ export async function manage(page:Page,origin:string,width:number) {
   await button("Desativar").click();
   await button("Confirmar").click();
   await expect(page.getByText("Inativo",{exact:true})).toBeVisible();
-  await page.getByText("Voltar à gestão").click();
-  await page.getByRole("link",{name:"Configurações da loja"}).click();
+  if(width<1024){
+    const menu=button("Abrir menu");
+    await menu.click();
+    await expect(dialog.getByRole("button",{name:"Fechar"})).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeFocused();
+    await menu.click();
+  }
+  await page.getByRole("link",{name:"Visão geral"}).click();
+  await page.getByRole("navigation",{name:"Gestão da loja"}).getByRole("link",{name:/Configurações/}).click();
   await button("Editar configurações").click();
   await dialog.getByLabel("Taxa de serviço (%)").fill("12,5");
   await save();

@@ -73,5 +73,9 @@ it.each(["ADMIN","OWNER","MANAGER","WAITER","KITCHEN","CASHIER"])("proxy verific
     api.mockResolvedValueOnce(Response.json({role,mustChangePassword:false}));
     const result=await proxy(new NextRequest(origin+"/"+page+"/sub",{headers:{cookie:"cd_session=test"}}));
     expect(result.status).toBe(["OWNER","MANAGER",who].includes(role)?200:403);
+    if(result.status===403){
+      expect(result.headers.get("cache-control")).toBe("private, no-store");
+      expect(await result.text()).toContain("Acesso negado");
+    }
   }
 });

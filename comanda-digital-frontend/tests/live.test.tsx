@@ -32,3 +32,15 @@ it("consulta a cada cinco segundos e interrompe em 403",async()=>{
   await act(()=>vi.advanceTimersByTimeAsync(10001));
   expect(api).toHaveBeenCalledTimes(2);
 });
+
+it("reúne o catálogo por páginas de 100 sem consulta por categoria",async()=>{
+  const api=vi.fn(async(url:string)=>{
+    const page=Number(new URL(url,"http://localhost").searchParams.get("page"));
+    return Response.json({page,size:100,totalElements:101,items:page?[100]:Array.from({length:100},(_,i)=>i)});
+  });
+  vi.stubGlobal("fetch",api);
+  const {result}=renderHook(()=>useView<{items:number[]}>("/orders/products",0,false,true));
+  await waitFor(()=>expect(result.current.data?.items).toHaveLength(101));
+  expect(result.current.data?.items[100]).toBe(100);
+  expect(api.mock.calls.map(([url])=>url)).toEqual(["/api/orders/products?size=100&page=0","/api/orders/products?size=100&page=1"]);
+});
