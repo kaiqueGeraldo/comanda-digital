@@ -61,6 +61,7 @@ public abstract class StoreCollection<C,E extends StoreCollection.Edit> {
 
     private List<Map<String,Object>> rows(String sql, Object... args) {
         var rows=commands.jdbc().queryForList(projection+sql,args);
+        rows.forEach(row -> { if ("PIZZA".equals(row.get("type"))) row.remove("price"); });
         rows.forEach(row -> row.replaceAll((key,value) -> value instanceof Timestamp t ? t.toInstant() : value));
         return rows;
     }

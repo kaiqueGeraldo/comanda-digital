@@ -35,14 +35,20 @@ public record Idempotency(JdbcTemplate jdbc, ObjectMapper mapper) {
         }
     }
 
-    private static void validate(JsonNode node) {
+    public static void validate(JsonNode node) {
         if (node.isFloatingPointNumber()) throw ApiFailure.invalid("request");
         if (node.isNull()) throw ApiFailure.invalid("request");
         if (node.isObject()) {
             for (var entry:node.properties()) {
                 if (entry.getKey().endsWith("Id") && (!entry.getValue().isString() ||
                         !entry.getValue().asString().matches("(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")))
-                    throw ApiFailure.invalid("id");
+                    throw ApiFailure.invalid(entry.getKey());
+                if (entry.getKey().endsWith("Ids")) {
+                    if (!entry.getValue().isArray()) throw ApiFailure.invalid(entry.getKey());
+                    for (var id:entry.getValue())
+                        if (!id.isString() || !id.asString().matches("(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}"))
+                            throw ApiFailure.invalid(entry.getKey());
+                }
                 validate(entry.getValue());
             }
         } else if (node.isArray()) node.forEach(Idempotency::validate);

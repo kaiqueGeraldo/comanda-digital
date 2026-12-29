@@ -30,7 +30,7 @@ const filters:Record<string,Rules>={
   tables:{state}, categories:{}, products:{categoryId:id,ids}, orders:{serviceType,status:matches(/^(OPEN|CLOSING)$/)},
   kitchen:{destination}, "ready-items":{},
 };
-const collections=new Map([["/orders","orders"],["/orders/products","products"],["/orders/categories","categories"],
+const collections=new Map([["/orders/pizzas","pizzas"],["/orders","orders"],["/orders/products","products"],["/orders/categories","categories"],
   ["/orders/tables","tables"],["/orders/ready-items","ready-items"],["/kitchen/items","kitchen"]]);
 const order=new RegExp("^/orders/"+uuid+"(?:/(closing|reopen|cancel|batches|payments))?$");
 export function operation(path:string,verb:string) {
@@ -44,6 +44,7 @@ export function operation(path:string,verb:string) {
 }
 
 export function operationQuery(name:string,params:URLSearchParams) {
+  if(name==="pizzas") return params.size===1&&ids(params.get("ids"))?"?"+params.toString():null;
   if(!params.size) return "";
   if(!filters[name]) return null;
   const rest=new URLSearchParams(params);
@@ -54,8 +55,36 @@ export function operationQuery(name:string,params:URLSearchParams) {
   return pagination(rest)===null?null:"?"+params.toString();
 }
 
+const rule=matches(/^(HIGHEST_PRICE|AVERAGE_PRICE)$/);
+const kind=matches(/^(CRUST|ADDON)$/);
+const component=matches(/^(0|[1-9]\d{0,11})\.\d{2}$/);
+const unit:Rule=v=>typeof v==="string"&&/^(?!0\.00$)(0|[1-9]\d{0,13})\.\d{2}$/.test(v)
+  && BigInt(v.replace(".",""))<=BigInt("2199999999999978");
+const array=(rules:Rules):Rule=>v=>Array.isArray(v)&&v.every(row=>exact(row,rules));
+const max:Rule=v=>integer(v)&&Number(v)>=1&&Number(v)<=4;
+const configuration={pizzaPricingRule:rule,items:array({productId:id,name:string,destination,
+  sizes:array({sizeId:id,name:string,maxFlavors:max}),
+  flavors:array({flavorId:id,name:string,prices:array({sizeId:id,price})}),
+  options:array({optionId:id,name:string,kind,prices:array({sizeId:id,price:component})})})};
+const distinct=(min:number,limit:number):Rule=>v=>Array.isArray(v)&&v.length>=min&&v.length<=limit&&v.every(id)
+  &&new Set(v.map(value=>value.toLowerCase())).size===v.length;
+const selection:Rule=v=>{
+  const rules:Rules={sizeId:id,flavorIds:distinct(1,4),addonIds:distinct(0,20),expectedPricingRule:rule};
+  const pizza=v as {addonIds:string[];crustId?:string};
+  if(Object.hasOwn(pizza,"crustId")) rules.crustId=id;
+  return exact(v,rules)&&!pizza.addonIds.some(a=>a.toLowerCase()===pizza.crustId?.toLowerCase());
+};
+function composition(detail:boolean):Rule {
+  const fields:Rules={sizeName:string,
+    flavors:array({name:string,fractionNumerator:v=>v===1,fractionDenominator:max,...(detail?{price}:{})}),
+    options:array({name:string,kind,...(detail?{price:component}:{})})};
+  if(detail) Object.assign(fields,{pricingRule:rule,basePrice:price,addonsPrice:money});
+  return v=>exact(v,fields);
+}
+
 function line(row:unknown) {
   const rules:Rules={productId:id,quantity:v=>integer(v)&&Number(v)>=1&&Number(v)<=999,expectedUnitPrice:price};
+  if(Object.hasOwn(row as object,"pizza")) Object.assign(rules,{pizza:selection,expectedUnitPrice:unit});
   if(Object.hasOwn(row as object,"notes")) rules.notes=text(250);
   return exact(row,rules);
 }
@@ -94,9 +123,28 @@ const outputs:Record<string,Rules>={
 };
 export function operationResult(name:string,data:unknown,http:number) {
   if(http!==(["open","batches","payments"].includes(name)?201:200)) throw new Error();
+  if(name==="pizzas"){
+    if(!exact(data,configuration)) throw new Error();
+    return data;
+  }
   if(name!=="detail"&&!filters[name]) return project(data,outputs[name]);
   const result=project(data,{...(name==="detail"?summary:{page:integer,size:integer,totalElements:integer}),items:Array.isArray});
   if(!Array.isArray(result.items)) throw new Error();
   const rules=name==="detail"?{...item,unitPrice:price,totalPrice:money}:outputs[name];
-  return {...result,items:result.items.map(row=>project(row,rules))};
+  return {...result,items:result.items.map(row=>{
+    const shape:Rules={...rules};
+    if(name==="products"){
+      shape.type=matches(/^(SIMPLE|PIZZA)$/);
+      if(row.type==="PIZZA") delete shape.price;
+    }
+    if(["detail","ready-items","kitchen"].includes(name)){
+      shape.itemType=matches(/^(SIMPLE|PIZZA)$/);
+      if(row.itemType==="PIZZA"){
+        shape.pizza=composition(name==="detail");
+        if(name==="detail") shape.unitPrice=unit;
+      }
+    }
+    if(["detail","ready-items","kitchen","products"].includes(name)&&!exact(row,shape)) throw new Error();
+    return project(row,shape);
+  })};
 }

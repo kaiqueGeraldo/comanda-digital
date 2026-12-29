@@ -14,7 +14,8 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 class OrderViews {
     private final NamedParameterJdbcTemplate db;
-    OrderViews(NamedParameterJdbcTemplate db) { this.db=db; }
+    private final tools.jackson.databind.ObjectMapper mapper;
+    OrderViews(NamedParameterJdbcTemplate db,tools.jackson.databind.ObjectMapper mapper) { this.db=db; this.mapper=mapper; }
 
     @GetMapping("/orders/tables")
     Object tables(@AuthenticationPrincipal Account actor,@RequestParam MultiValueMap<String,String> query) {
@@ -58,11 +59,23 @@ class OrderViews {
                 .stream().findFirst().orElseThrow(ApiFailure::missing);
         var rows=page.rows("""
                 select b.id as "batchId",b.sent_at as "sentAt",i.id as "itemId",i.product_name_snapshot as "productName",
+                i.item_type as "itemType",
+                case when i.item_type='PIZZA' then cast(json_build_object('sizeName',i.size_name_snapshot,
+                    'pricingRule',i.pricing_rule_snapshot,'basePrice',cast(i.base_price_snapshot as text),
+                    'addonsPrice',cast(i.addons_price_snapshot as text),
+                    'flavors',(select json_agg(json_build_object('name',f.flavor_name_snapshot,
+                        'fractionNumerator',f.fraction_numerator,'fractionDenominator',f.fraction_denominator,'price',cast(f.flavor_price_snapshot as text))
+                        order by f.position) from order_item_flavor f where f.tenant_id=i.tenant_id and f.order_item_id=i.id),
+                    'options',coalesce((select json_agg(json_build_object('kind',a.option_kind_snapshot,'name',a.option_name_snapshot,'price',cast(a.option_price_snapshot as text))
+                        order by a.position) from order_item_addon a where a.tenant_id=i.tenant_id and a.order_item_id=i.id),'[]'))
+                    as text) end as pizza,
                 i.quantity,i.notes,i.destination_snapshot as destination,cast(i.unit_price_snapshot as text) as "unitPrice",
                 cast(i.total_price_snapshot as text) as "totalPrice",i.production_status as "productionStatus",i.version
                 from order_batch b join order_item i on i.tenant_id=b.tenant_id and i.batch_id=b.id
                 where b.tenant_id=:tenant and b.order_id=:id order by b.sent_at,b.id,i.id
                 """);
+        rows.forEach(row->row.computeIfPresent("pizza",(k,v)->mapper.readTree((String)v)));
+        rows.forEach(row->row.remove("pizza",null));
         order.put("items",rows);
         order.put("subtotal",rows.stream().map(row->new BigDecimal((String)row.get("totalPrice")))
                 .reduce(new BigDecimal("0.00"),BigDecimal::add).toPlainString());

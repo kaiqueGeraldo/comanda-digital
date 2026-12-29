@@ -454,9 +454,9 @@ class OrderingTest extends OrderingFixture {
                 insert into order_batch(id,tenant_id,order_id,sent_by) values(gen_random_uuid(),?,?,?)
                 """,a,id(order),ownerId);
         sql.update("""
-                insert into order_item(id,tenant_id,batch_id,product_id,product_variant_id,product_name_snapshot,quantity,
+                insert into order_item(id,tenant_id,batch_id,product_id,product_variant_id,product_name_snapshot,item_type,base_price_snapshot,addons_price_snapshot,flavor_count,option_count,quantity,
                 unit_price_snapshot,total_price_snapshot,destination_snapshot)
-                select gen_random_uuid(),b.tenant_id,b.id,v.product_id,v.id,'X',999,999999999999.99,
+                select gen_random_uuid(),b.tenant_id,b.id,v.product_id,v.id,'X','SIMPLE',999999999999.99,0,0,0,999,999999999999.99,
                 999999999999.99*999,'BAR' from order_batch b join product_variant v on v.tenant_id=b.tenant_id
                 cross join generate_series(1,1001) where b.tenant_id=? and v.product_id=?
                 """,a,UUID.fromString(coffee));
@@ -480,10 +480,10 @@ class OrderingTest extends OrderingFixture {
                 select gen_random_uuid(),tenant_id,id,? from customer_order where tenant_id=?
                 """,ownerId,a);
         sql.update("""
-                insert into order_item(id,tenant_id,batch_id,product_id,product_variant_id,product_name_snapshot,quantity,
+                insert into order_item(id,tenant_id,batch_id,product_id,product_variant_id,product_name_snapshot,item_type,base_price_snapshot,addons_price_snapshot,flavor_count,option_count,quantity,
                 unit_price_snapshot,total_price_snapshot,destination_snapshot,production_status,started_by,started_at,ready_by,ready_at,
                 delivered_by,delivered_at)
-                select gen_random_uuid(),b.tenant_id,b.id,v.product_id,v.id,'Café',1,6,6,'BAR',
+                select gen_random_uuid(),b.tenant_id,b.id,v.product_id,v.id,'Café','SIMPLE',6,0,0,0,1,6,6,'BAR',
                 case when done then 'DELIVERED' else 'PENDING' end,
                 case when done then b.sent_by end,case when done then b.sent_at end,
                 case when done then b.sent_by end,case when done then b.sent_at end,

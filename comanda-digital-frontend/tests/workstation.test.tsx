@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Workstation } from "../src/operations/workstation";
+import { assemble } from "../src/operations/pizza";
 import { Cart } from "../src/operations/cart";
 import { estimate } from "../src/operations/model";
 import type { Identity } from "../src/session";
@@ -160,4 +161,64 @@ it("preserva o foco da busca ao atualizar e bloqueia a confirmação que ficou o
   fireEvent.click(confirm);
   expect(api.mock.calls.some(([,options])=>options.method==="POST")).toBe(false);
   expect(JSON.parse(sessionStorage.getItem(draft)!).lines).toEqual([line]);
+});
+
+function pizzaDraft(){
+  const flavorIds=[crypto.randomUUID(),crypto.randomUUID()];
+  const product={productId:id,name:"Pizza",destination:"KITCHEN",sizes:[{sizeId:id,name:"M",maxFlavors:2}],
+    flavors:flavorIds.map((flavorId,i)=>({flavorId,name:"Sabor "+i,prices:[{sizeId:id,price:"12.00"}]})),options:[]};
+  const pizza=assemble(product,{sizeId:id,flavorIds,addonIds:[],expectedPricingRule:"HIGHEST_PRICE"},2,"Sem sal")!;
+  sessionStorage.setItem(draft,JSON.stringify({version:0,lines:[pizza]}));
+  return product;
+}
+
+it("reconfirma a regra no rascunho mesmo sem alteração do preço",async()=>{
+  const product=pizzaDraft();
+  const api=vi.fn(async()=>Response.json({pizzaPricingRule:"AVERAGE_PRICE",items:[product]}));
+  vi.stubGlobal("fetch",api);
+  const send=vi.fn();
+  render(<Cart storage={draft} version={0} epoch={0} act={send} disabled={false} showMenu={false} changed={vi.fn()}/>);
+  fireEvent.click(screen.getByText(/Ver carrinho/));
+  const confirm=await screen.findByText("Confirmar novos preços");
+  expect(screen.getByText("Enviar pedido").matches(":disabled")).toBe(true);
+  fireEvent.click(confirm);
+  expect(JSON.parse(sessionStorage.getItem(draft)!).lines[0].pizza.expectedPricingRule).toBe("AVERAGE_PRICE");
+  fireEvent.click(screen.getByText("Enviar pedido"));
+  expect(send.mock.calls[0][1].items[0]).toEqual({productId:id,quantity:2,notes:"Sem sal",expectedUnitPrice:"12.00",
+    pizza:{sizeId:id,flavorIds:product.flavors.map(f=>f.flavorId),addonIds:[],expectedPricingRule:"AVERAGE_PRICE"}});
+  expect(api).toHaveBeenCalledOnce();
+});
+
+it("bloqueia pizza restaurada com máximo menor e permite remover",async()=>{
+  const product=pizzaDraft();
+  product.sizes[0].maxFlavors=1;
+  vi.stubGlobal("fetch",async()=>Response.json({pizzaPricingRule:"HIGHEST_PRICE",items:[product]}));
+  render(<Cart storage={draft} version={0} epoch={0} act={vi.fn()} disabled={false} showMenu={false} changed={vi.fn()}/>);
+  fireEvent.click(screen.getByText(/Ver carrinho/));
+  await screen.findByText("Indisponível. Remova ou substitua.");
+  expect(screen.getByText("Enviar pedido").matches(":disabled")).toBe(true);
+  fireEvent.click(screen.getByText("Remover"));
+  expect(sessionStorage.getItem(draft)).toBeNull();
+});
+
+it("preserva a intenção de pizza após falha sem reprecificar o envio incerto",async()=>{
+  pizzaDraft();
+  const pizza=JSON.parse(sessionStorage.getItem(draft)!).lines[0].pizza;
+  const body=JSON.stringify({version:0,items:[{productId:id,pizza,quantity:2,expectedUnitPrice:"12.00"}]});
+  const key=crypto.randomUUID();
+  const api=vi.fn(async(url:string,init:RequestInit)=>{
+    if(init.method==="POST") throw new Error();
+    if(url.endsWith("/orders/"+id)) return Response.json({orderId:id,number:"123456789",tableLabel:"01",
+      serviceType:"TABLE",status:"OPEN",subtotal:"0.00",version:0,items:[]});
+    return page([]);
+  });
+  vi.stubGlobal("fetch",api);
+  const slot="cd4:"+id+":"+id+":intent:salao:batches";
+  sessionStorage.setItem(slot,JSON.stringify({key,path:"/orders/"+id+"/batches",body}));
+  render(<Workstation area="salao" user={user}/>);
+  fireEvent.click(await screen.findByText("Verificar envio"));
+  await screen.findByText(/Resultado incerto/);
+  expect(api.mock.calls.some(([url])=>url.includes("/orders/pizzas"))).toBe(false);
+  expect(api.mock.calls.find(([,init])=>init.method==="POST")?.[1]).toMatchObject({body,headers:{"Idempotency-Key":key}});
+  expect(sessionStorage.getItem(slot)).not.toBeNull();
 });

@@ -1,3 +1,4 @@
+import { Ingredients } from "./pizza-sheet";
 import { useState } from "react";
 import { Banknote, CreditCard, QrCode, Wallet } from "lucide-react";
 import { Badge, EmptyState } from "../components/ui";
@@ -61,6 +62,7 @@ export function Consumption({
                 </strong>{" "}
                 · {item.destination === "BAR" ? "Bar" : "Cozinha"}{" "}
                 <Badge state={item.productionStatus}>{labels[item.productionStatus]}</Badge>
+                {item.pizza&&<Ingredients pizza={item.pizza} financial/>}
                 {item.notes && <p>{item.notes}</p>}
                 <p>
                   {money(item.unitPrice)} cada · {money(item.totalPrice)}

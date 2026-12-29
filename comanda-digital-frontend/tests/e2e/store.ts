@@ -27,7 +27,12 @@ export async function deniedStore(api:APIRequestContext,origin:string,status:num
     requests.push(["GET",root],["GET",path],["POST",root,root==="team"?{...input,temporaryPassword:randomUUID()}:input],
       ["PUT",path,{...input,version:0}],["PATCH",path+"/status",{version:0,active:false}]);
   }
-  expect(requests).toHaveLength(22);
+  for(const [collection,data] of Object.entries({sizes:{name:"M",maxFlavors:2},flavors:{name:"A",prices:[]},options:{name:"B",prices:[]}})){
+    const root="products/"+randomUUID()+"/"+collection, path=root+"/"+randomUUID();
+    requests.push(["GET",root],["GET",path],["POST",root,collection==="options"?{...data,kind:"ADDON"}:data],
+      ["PUT",path,{...data,version:0}],["PATCH",path+"/status",{version:0,active:false}]);
+  }
+  expect(requests).toHaveLength(37);
   for (const [method,path,data] of requests) {
     const result=await api.fetch("/api/store/"+path,{method,data,headers:{Origin:origin}});
     expect(result.status(),path).toBe(status);
@@ -103,6 +108,41 @@ export async function manage(page:Page,origin:string,width:number) {
   await fits(page);
   await save();
   await expect(page.getByText("R$ 12,50")).toBeVisible();
+  await button("Cadastrar produto").click();
+  await dialog.getByLabel("Nome").fill("ZZ Pizza especial");
+  await dialog.getByLabel("Categoria").selectOption({label:"Bebidas"});
+  await dialog.getByLabel("Tipo").selectOption("PIZZA");
+  await expect(dialog.getByLabel("Preço (R$)")).toHaveCount(0);
+  await save();
+  await button("Configurar pizza").click();
+  await button("Cadastrar tamanho").click();
+  const editor=page.locator("dialog[open] dialog[open]");
+  await editor.getByLabel("Nome").fill("Família");
+  await editor.getByLabel("Máximo de sabores").selectOption("4");
+  await editor.getByRole("button",{name:"Salvar"}).click();
+  await expect(editor).toHaveCount(0);
+  await button("Sabores").click();
+  await button("Cadastrar sabor").click();
+  await editor.getByLabel("Nome").fill("Marguerita");
+  await editor.getByLabel("Preço · Família").fill("42,5");
+  await fits(page);
+  await editor.getByRole("button",{name:"Salvar"}).click();
+  await expect(editor).toHaveCount(0);
+  await expect(dialog.getByText("Disponível para venda")).toBeVisible();
+  await button("Bordas e adicionais").click();
+  await button("Cadastrar opção").click();
+  await editor.getByLabel("Nome").fill("Orégano");
+  await editor.getByLabel("Tipo").selectOption("ADDON");
+  await editor.getByLabel("Preço · Família").fill("0");
+  await editor.getByRole("button",{name:"Salvar"}).click();
+  await expect(editor).toHaveCount(0);
+  await expect(dialog.getByText("Orégano")).toBeVisible();
+  await fits(page);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("row").filter({hasText:"ZZ Pizza especial"}).getByRole("button",{name:"Desativar"}).click();
+  await button("Confirmar").click();
+  await expect(dialog).toHaveCount(0);
   await fits(page);
   await page.goto("/gestao/equipe");
   await button("Cadastrar integrante").click();

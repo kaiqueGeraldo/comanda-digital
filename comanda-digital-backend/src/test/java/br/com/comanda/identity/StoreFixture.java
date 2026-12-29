@@ -86,7 +86,7 @@ abstract class StoreFixture extends ApiFixture {
         }
     }
 
-    void queue(String table, UUID id, Callable<?> first, Callable<?> second) throws Exception {
+    void queue(String table, UUID id, Callable<?>... tasks) throws Exception {
         try (var pool=Executors.newVirtualThreadPerTaskExecutor();var connection=dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try (var statement=connection.prepareStatement("select 1 from "+table+" where "+
@@ -94,14 +94,14 @@ abstract class StoreFixture extends ApiFixture {
                 statement.setObject(1,id);
                 assertTrue(statement.executeQuery().next());
                 long start=System.nanoTime();
-                var one=pool.submit(first);
-                waiting(1);
-                var two=pool.submit(second);
-                waiting(2);
+                var futures=new ArrayList<Future<?>>();
+                for (var task:tasks) {
+                    futures.add(pool.submit(task));
+                    waiting(futures.size());
+                }
                 long release=System.nanoTime();
                 connection.rollback();
-                one.get(10,TimeUnit.SECONDS);
-                two.get(10,TimeUnit.SECONDS);
+                for (var future:futures) future.get(10,TimeUnit.SECONDS);
                 System.out.printf("%s %s queue_ms=%d finish_ms=%d%n",getClass().getSimpleName(),table,(release-start)/1000000,(System.nanoTime()-release)/1000000);
             }
         }

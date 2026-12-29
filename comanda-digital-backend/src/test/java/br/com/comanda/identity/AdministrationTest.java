@@ -194,10 +194,48 @@ class AdministrationTest extends ApiFixture {
                 insert into legacy.product_variant(id,tenant_id,product_id,price)
                 select gen_random_uuid(),tenant_id,id,6 from legacy.product
                 """);
-        String menu="select to_jsonb(p),to_jsonb(v) from legacy.product p join legacy.product_variant v on v.product_id=p.id order by p.id";
+        String menu="select to_jsonb(p) as product,to_jsonb(v)-'product_type' as variant from legacy.product p join legacy.product_variant v on v.product_id=p.id order by p.id";
         var catalog=sql.queryForList(menu);
         var upgrade = Flyway.configure().dataSource(dataSource).schemas("legacy").load();
+        Flyway.configure().dataSource(dataSource).schemas("legacy").target("4").load().migrate();
+        sql.execute("""
+                insert into legacy.customer_order(id,tenant_id,number,service_type,customer_label,status,opened_by,
+                    closed_by,closed_at,cancellation_reason)
+                select gen_random_uuid(),tenant_id,lpad(n::text,9,'0'),'COUNTER','Cliente',state,id,
+                    case when n>=3 then id end,case when n>=3 then clock_timestamp()+interval '1 minute' end,
+                    case when n=4 then 'Desistiu' end
+                from legacy.user_account cross join (values(1,'OPEN'),(2,'CLOSING'),(3,'CLOSED'),(4,'CANCELLED')) s(n,state);
+                insert into legacy.order_batch(id,tenant_id,order_id,sent_by)
+                select gen_random_uuid(),tenant_id,id,opened_by from legacy.customer_order where status<>'CANCELLED';
+                insert into legacy.order_item(id,tenant_id,batch_id,product_id,product_variant_id,product_name_snapshot,
+                    quantity,unit_price_snapshot,total_price_snapshot,destination_snapshot,production_status,version,
+                    started_at,started_by,ready_at,ready_by,delivered_at,delivered_by)
+                select gen_random_uuid(),b.tenant_id,b.id,v.product_id,v.id,'Café',2,6,12,'BAR',state,n,
+                    case when n>0 then sent_at end,case when n>0 then sent_by end,
+                    case when n>1 then sent_at end,case when n>1 then sent_by end,
+                    case when n>2 then sent_at end,case when n>2 then sent_by end
+                from legacy.order_batch b join legacy.product_variant v using(tenant_id)
+                cross join (values(0,'PENDING'),(1,'IN_PROGRESS'),(2,'READY'),(3,'DELIVERED')) s(n,state);
+                insert into legacy.payment(id,tenant_id,order_id,received_by,method,received_amount,applied_amount)
+                select gen_random_uuid(),tenant_id,id,opened_by,'PIX',48,48 from legacy.customer_order where status='CLOSED';
+                insert into legacy.idempotency_record(id,tenant_id,actor_id,operation,idempotency_key,request_hash,response_status,response_body)
+                select gen_random_uuid(),tenant_id,sent_by,'SEND_BATCH',gen_random_uuid(),sha256(id::text::bytea),201,
+                    jsonb_build_object('batchId',id) from legacy.order_batch
+                """);
+        String history="""
+                select to_jsonb(o) as orders,to_jsonb(b) as batches,to_jsonb(p) as payment,to_jsonb(r) as reservation,
+                  to_jsonb(i)-array['item_type','pizza_size_id','size_name_snapshot','pricing_rule_snapshot',
+                    'base_price_snapshot','addons_price_snapshot','flavor_count','option_count'] as item
+                from legacy.customer_order o left join legacy.order_batch b on b.order_id=o.id
+                left join legacy.order_item i on i.batch_id=b.id left join legacy.payment p on p.order_id=o.id
+                left join legacy.idempotency_record r on r.response_body->>'batchId'=b.id::text order by o.id,i.id
+                """;
+        var frozen=sql.queryForList(history);
+        var checksums=sql.queryForList("select version,checksum from legacy.flyway_schema_history where version is not null order by version");
         assertEquals(1,upgrade.migrate().migrationsExecuted);
+        assertEquals(checksums,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version<>'5' order by version"));
+        assertEquals(frozen,sql.queryForList(history));
+        assertEquals(24,count("legacy.order_item where item_type='SIMPLE' and base_price_snapshot=6 and addons_price_snapshot=0"));
         assertEquals(0,upgrade.migrate().migrationsExecuted);
         assertEquals(before,sql.queryForList(snapshot));
         assertEquals(catalog,sql.queryForList(menu));

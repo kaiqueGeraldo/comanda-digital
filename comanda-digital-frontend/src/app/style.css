@@ -77,3 +77,11 @@
 @media(min-width:640px){
   .sheet {margin:0 0 0 auto;height:100dvh;max-height:none;border-radius:0;padding:24px}
 }
+
+.price-grid {table-layout:fixed;width:100%;overflow-wrap:anywhere}
+.price-grid td,.price-grid th {padding:6px}
+dialog {overflow-wrap:anywhere}
+
+.workspace .price-grid th:last-child {width:auto;text-align:left;padding-right:10px}
+.pizza-builder fieldset {min-inline-size:0}
+.pizza-builder label span {min-width:0}

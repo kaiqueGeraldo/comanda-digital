@@ -66,8 +66,9 @@ it("nega localmente rota, mídia, tamanho, método, origem e contratos inválido
     expect((await request(path)).status).toBe(400);
   expect((await request("categories","DELETE")).status).toBe(405);
   expect((await request("categories","POST","{}",origin,"text/plain")).status).toBe(415);
-  for (const body of ['{"name":null}','{"name":"C","tenantId":"X"}','{"name":"C"}{}',"[]",JSON.stringify({name:"A".repeat(16385)})])
+  for (const body of ['{"name":null}','{"name":"C","tenantId":"X"}','{"name":"C"}{}',"[]"])
     expect((await request("categories","POST",body)).status).toBe(400);
+  expect((await request("categories","POST",JSON.stringify({name:"A".repeat(16385)}))).status).toBe(413);
   for (const version of [-1,"1",false,null,1.2,Number.MAX_SAFE_INTEGER+1])
     expect((await request("tables/"+id+"/status","PATCH",JSON.stringify({version,active:true}))).status).toBe(400);
   expect(api).not.toHaveBeenCalled();

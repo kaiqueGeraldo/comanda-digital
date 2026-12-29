@@ -31,6 +31,7 @@ function CategoryPicker({row,error}:{row?:Row; error?:string}) {
 
 export function Editor({action,owner,finish}:{action:Action; owner:boolean; finish:(message?:string)=>void}) {
   const {resource,row,status} = action;
+  const [type,chooseType]=useState(row?.type??"SIMPLE");
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const pending = useRef(false);
@@ -164,7 +165,9 @@ export function Editor({action,owner,finish}:{action:Action; owner:boolean; fini
           {resource==="products" && <>
             <CategoryPicker row={row} error={failure?.fields?.categoryId} />
             {field("destination","Destino",row?.destination,destinations)}
-            {field("price","Preço (R$)",localized(row?.price))}
+            {row?<p>{type==="PIZZA"?"Pizza":"Simples"}</p>:<label>Tipo<select name="type" value={type} onChange={e=>chooseType(e.target.value)}>
+              <option value="SIMPLE">Simples</option><option value="PIZZA">Pizza</option></select></label>}
+            {type==="SIMPLE"&&field("price","Preço (R$)",localized(row?.price))}
           </>}
         </fieldset>
         </div>}

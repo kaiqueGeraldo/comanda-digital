@@ -15,7 +15,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public record StoreCommands(JdbcTemplate jdbc, TransactionTemplate tx, TeamAccounts accounts, Audit audit) {
     private static final Map<String,String> CONFLICTS = Map.of("uq_account_email","ACCOUNT_CONFLICT",
-            "uq_table_label","TABLE_CONFLICT","uq_category_name","CATEGORY_CONFLICT","uq_product_name","PRODUCT_CONFLICT");
+            "uq_table_label","TABLE_CONFLICT","uq_category_name","CATEGORY_CONFLICT","uq_product_name","PRODUCT_CONFLICT",
+            "uq_size_name","SIZE_CONFLICT","uq_flavor_name","FLAVOR_CONFLICT","uq_option_name","OPTION_CONFLICT");
 
     public <T> T write(Account actor, UUID accountTarget, Supplier<T> work) {
         return write(actor,accountTarget,work,false);
@@ -49,6 +50,7 @@ public record StoreCommands(JdbcTemplate jdbc, TransactionTemplate tx, TeamAccou
                       Map<String,Object> after, String... fields) {
         var changes = new HashMap<String,Object>();
         for (String field : fields) {
+            if (!after.containsKey(field)) continue;
             Object value = Objects.requireNonNull(after.get(field));
             if (value.equals(before.get(field))) continue;
             if (type.equals("USER_ACCOUNT") && (field.equals("email") || field.equals("name"))) {

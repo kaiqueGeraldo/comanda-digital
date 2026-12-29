@@ -49,6 +49,7 @@ public record Listing(NamedParameterJdbcTemplate db,Map<String,Object> params,in
 
     public List<Map<String,Object>> rows(String sql) {
         var rows=db.queryForList(sql,params);
+        rows.forEach(row->{ if ("PIZZA".equals(row.get("type"))) row.remove("price"); });
         rows.forEach(row->row.replaceAll((k,v)->v instanceof Timestamp t?t.toInstant():v));
         return rows;
     }

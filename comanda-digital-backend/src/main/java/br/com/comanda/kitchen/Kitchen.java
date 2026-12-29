@@ -12,7 +12,7 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-record Kitchen(Commands commands,Items items,NamedParameterJdbcTemplate db) {
+record Kitchen(Commands commands,Items items,NamedParameterJdbcTemplate db,tools.jackson.databind.ObjectMapper mapper) {
     record Advance(Long version,String productionStatus) {}
 
     @PostMapping(value="/kitchen/items/{id}/advance",consumes="application/json")
@@ -42,16 +42,29 @@ record Kitchen(Commands commands,Items items,NamedParameterJdbcTemplate db) {
     }
 
     private Object cards(Listing page,String filter,String order) {
-        return page.list("""
+        String select="""
                 select o.id as "orderId",o.number,o.service_type as "serviceType",t.label as "tableLabel",
                 o.customer_label as "customerLabel",b.id as "batchId",i.id as "itemId",i.product_name_snapshot as "productName",
+                i.item_type as "itemType",
+                case when i.item_type='PIZZA' then cast(json_build_object('sizeName',i.size_name_snapshot,
+                    'flavors',(select json_agg(json_build_object('name',f.flavor_name_snapshot,
+                        'fractionNumerator',f.fraction_numerator,'fractionDenominator',f.fraction_denominator)
+                        order by f.position) from order_item_flavor f where f.tenant_id=i.tenant_id and f.order_item_id=i.id),
+                    'options',coalesce((select json_agg(json_build_object('kind',a.option_kind_snapshot,'name',a.option_name_snapshot)
+                        order by a.position) from order_item_addon a where a.tenant_id=i.tenant_id and a.order_item_id=i.id),'[]'))
+                    as text) end as pizza,
                 i.quantity,i.destination_snapshot as destination,i.notes,b.sent_at as "sentAt",i.started_at as "startedAt",
                 i.ready_at as "readyAt",i.production_status as "productionStatus",i.version
-                ""","""
+                """;
+        String from="""
                 from order_item i join order_batch b on b.tenant_id=i.tenant_id and b.id=i.batch_id
                 join customer_order o on o.tenant_id=b.tenant_id and o.id=b.order_id
                 left join dining_table t on t.tenant_id=o.tenant_id and t.id=o.table_id
                 where i.tenant_id=:tenant and
-                """+filter,order);
+                """+filter;
+        var rows=page.rows(select+from+" order by "+order+" limit :size offset :offset");
+        rows.forEach(row->row.computeIfPresent("pizza",(k,v)->mapper.readTree((String)v)));
+        rows.forEach(row->row.remove("pizza",null));
+        return page.page(rows,db.queryForObject("select count(*) "+from,page.params(),Long.class));
     }
 }

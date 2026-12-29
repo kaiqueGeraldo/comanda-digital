@@ -7,7 +7,7 @@ export async function matrix(api:APIRequestContext,origin:string,role:string) {
   const s="s",k="k",c="c",both="sc";
   const scope:Record<string,string>={manager:"sck",owner:"sck",waiter:s,kitchen:k,cashier:c,admin:""};
   const routes:[string,string,object?][]=[
-    ["/orders",both],[order,both],["/orders/products",s],["/orders/categories",s],["/orders/tables",s],
+    ["/orders",both],[order,both],["/orders/products",s],["/orders/pizzas?ids="+id,s],["/orders/categories",s],["/orders/tables",s],
     ["/orders/ready-items",s],["/kitchen/items",k],["/orders",s,{serviceType:"TABLE",tableId:id}],
     [order+"/closing",both,{version:0}],[order+"/reopen",both,{version:0}],[order+"/cancel",s,{version:0,reason:"Teste"}],
     [order+"/batches",s,{version:0,items:[{productId:id,quantity:1,expectedUnitPrice:"1.00"}]}],
@@ -113,7 +113,7 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await cart.click();
   await expect(floor.getByLabel("Observação")).toHaveValue("Sem gelo");
   await fits(floor);
-  const p=(await (await owner.get("/api/store/products")).json()).items[0];
+  const p=(await (await owner.get("/api/store/products")).json()).items.find((row:{name:string})=>row.name==="Suco");
   expect((await owner.put("/api/store/products/"+p.id,{headers,data:{
     version:p.version,categoryId:p.categoryId,name:p.name,destination:p.destination,price:"13.50",
   }})).status()).toBe(200);
@@ -179,6 +179,18 @@ export async function ordering(browser:Browser,origin:string,password:string,own
 
   for(const [name,price,destination] of [["Café","6.00","BAR"],["Sanduíche","18.00","KITCHEN"]])
     expect((await owner.post("/api/store/products",{headers,data:{name,price,destination,categoryId:p.categoryId}})).status()).toBe(201);
+  async function create(path:string,data:object){
+    const response=await owner.post("/api/store/products"+path,{headers,data});
+    expect(response.status()).toBe(201);
+    return (await response.json()).id as string;
+  }
+  const pizza=await create("",{name:"Pizza da casa",type:"PIZZA",destination:"KITCHEN",categoryId:p.categoryId});
+  const sizeId=await create("/"+pizza+"/sizes",{name:"Grande",maxFlavors:4});
+  const small=await create("/"+pizza+"/sizes",{name:"Pequena",maxFlavors:1});
+  const part=async(name:string,price:string,kind?:string)=>create("/"+pizza+(kind?"/options":"/flavors"),
+    {name,...(kind?{kind}:{}),prices:[{sizeId,price},...(name==="Calabresa"?[{sizeId:small,price:"35.00"}]:[])]});
+  const flavorIds=[await part("Calabresa","50.00"),await part("Portuguesa","60.00")];
+  const crustId=await part("Catupiry","8.00","CRUST"),addonIds=[await part("Bacon","4.00","ADDON")];
   await click(till,"Voltar");
   await click(till,"Todas");
   await till.getByRole("searchbox").fill("");
@@ -191,12 +203,38 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await expect(kitchen.getByText("Som ativo")).toBeVisible();
   await click(floor,"Adicionar Café");
   await click(floor,"Adicionar Café");
-  await click(floor,"Adicionar Sanduíche");
+  const mount=floor.getByRole("button",{name:"Montar pizza"});
+  await mount.click();
+  await floor.keyboard.press("Escape");
+  await expect(mount).toBeFocused();
+  await mount.click();
+  await floor.getByRole("radio",{name:/Grande/}).check();
+  await floor.getByRole("checkbox",{name:/Calabresa/}).check();
+  floor.once("dialog",dialog=>dialog.accept());
+  await floor.getByRole("radio",{name:/Pequena/}).check();
+  await expect(floor.getByRole("checkbox",{name:/Calabresa/})).not.toBeChecked();
+  await floor.getByRole("radio",{name:/Grande/}).check();
+  await floor.getByRole("checkbox",{name:/Calabresa/}).check();
+  await floor.getByLabel("Buscar sabores").fill("Portu");
+  await floor.getByRole("checkbox",{name:/Portuguesa/}).check();
+  await floor.getByRole("radio",{name:/Catupiry/}).check();
+  await floor.getByRole("checkbox",{name:/Bacon/}).check();
+  await floor.getByLabel("Quantidade").fill("2");
+  await expect(floor.getByRole("dialog")).toContainText("144,00");
+  for (const width of [1280,820,360]) {
+    await floor.setViewportSize({width,height:880});
+    await capture(floor,"pizza-"+width);
+  }
+  await click(floor,"Adicionar ao carrinho");
+  await floor.reload();
+  await expect(cart).toContainText("156,00");
   await cart.click();
   await click(floor,"Enviar pedido");
   await confirm(floor);
   await expect(kitchen.locator(".production.new")).toHaveCount(2,fast);
-  await expect(till.locator(".summary")).toContainText("30,00",fast);
+  await expect(till.locator(".summary")).toContainText("156,00",fast);
+  await expect(kitchen.locator(".production").filter({hasText:"Calabresa"})).toContainText("½ Portuguesa");
+  await expect(kitchen.locator("body")).not.toContainText(/R\$|subtotal/i);
   expect(await kitchen.evaluate(()=>Reflect.get(window,"pulses")())).toBe(1);
   for(const width of [360,820,1280]) {
     await kitchen.setViewportSize({width,height:880});
@@ -248,11 +286,12 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   readTimes.length=0;
   kitchenReads=0;
   await kitchen.evaluate(()=>Reflect.get(window,"cut")());
-  await command("/"+counter.orderId+"/batches",{version:0,items:[{productId:p.id,quantity:1,expectedUnitPrice:"13.50"}]});
+  await command("/"+counter.orderId+"/batches",{version:0,items:[{productId:pizza,quantity:1,expectedUnitPrice:"72.00",
+    pizza:{sizeId,flavorIds,crustId,addonIds,expectedPricingRule:"HIGHEST_PRICE"}}]});
   await expect(floor.getByText("Revisei a comanda")).toBeVisible(fast);
   await expect(notes).toBeFocused();
   expect(await notes.evaluate(el=>(el as HTMLInputElement).selectionStart)).toBe(7);
-  await command("/"+counter.orderId+"/payments",{version:1,method:"PIX",receivedAmount:"13.50"});
+  await command("/"+counter.orderId+"/payments",{version:1,method:"PIX",receivedAmount:"72.00"});
   await expect(floor.getByText(/Rascunho preservado/)).toBeVisible(fast);
   await expect(notes).toHaveValue("Sem gelo");
   await expect(floor.getByText("Enviar pedido")).toBeDisabled();

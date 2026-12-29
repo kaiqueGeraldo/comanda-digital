@@ -34,12 +34,15 @@ record Menu(NamedParameterJdbcTemplate db) {
             params.put("ids",ids);
         }
         String select="""
-                select p.id,p.category_id as "categoryId",p.name,p.destination,cast(v.price as text) as price
+                select p.id,p.category_id as "categoryId",p.name,p.type,p.destination,cast(v.price as text) as price
                 """;
         String from="""
                 from product p join category c on c.tenant_id=p.tenant_id and c.id=p.category_id
-                join product_variant v on v.tenant_id=p.tenant_id and v.product_id=p.id
-                where p.tenant_id=:tenant and p.type='SIMPLE' and p.active and c.active
+                left join product_variant v on v.tenant_id=p.tenant_id and v.product_id=p.id
+                where p.tenant_id=:tenant and p.active and c.active and (v.id is not null or exists (
+                    select 1 from pizza_size s join pizza_flavor_price g on g.tenant_id=s.tenant_id and g.pizza_size_id=s.id
+                    join pizza_flavor f on f.tenant_id=g.tenant_id and f.id=g.flavor_id
+                    where s.tenant_id=p.tenant_id and s.product_id=p.id and s.active and f.active and g.active))
                 """;
         if (params.containsKey("categoryId")) {
             if (db.queryForList("select id from category where tenant_id=:tenant and id=:categoryId",params).isEmpty())

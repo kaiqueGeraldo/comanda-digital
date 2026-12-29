@@ -2,6 +2,7 @@ import type { Resource } from "../../store-contracts";
 
 export type Row = { version:number; id?:string; active?:boolean; name?:string; label?:string;
   role?:string; email?:string; capacity?:number; categoryId?:string; categoryName?:string; categoryActive?:boolean;
+  type?:string;available?:boolean;kind?:string;maxFlavors?:number;prices?:{sizeId:string;price:string}[];
   price?:string; destination?:string; displayName?:string; timezone?:string; serviceFeePercentage?:string;
   allowWaiterCloseOrder?:boolean; businessDayStart?:string; pizzaPricingRule?:string };
 export type Page = { items:Row[]; totalElements:number; page:number; size:number };

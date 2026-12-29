@@ -1,5 +1,6 @@
 "use client";
 
+import { Ingredients } from "./pizza-sheet";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Identity } from "../session";
 import { canonical, operation, operationBody } from "../operation-contracts";
@@ -488,9 +489,10 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
                       </div>
                       <strong>{identify(row)}</strong>
                       <h3>
-                        {row.quantity} × {row.productName}
+                        {row.quantity} × {row.productName}{row.pizza&&" · "+row.pizza.sizeName}
                       </h3>
-                      {row.notes && <p>{row.notes}</p>}
+                      {row.pizza&&<Ingredients pizza={row.pizza}/>}
+                {row.notes && <p>{row.notes}</p>}
                       <Button
                         disabled={disabled}
                         onClick={() =>

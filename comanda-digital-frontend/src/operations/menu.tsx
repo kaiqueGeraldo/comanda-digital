@@ -12,12 +12,14 @@ export function Menu({
   disabled,
   lines,
   add,
+  mount,
   adjust,
 }: {
   epoch: number;
   disabled: boolean;
   lines: Line[];
   add: (product: Product, note: boolean) => void;
+  mount: (p:Product)=>void;
   adjust: (index: number, quantity: number) => void;
 }) {
   const [query, search] = useState("");
@@ -113,9 +115,10 @@ export function Menu({
                   <div>
                     <strong>{p.name}</strong>
                     <p>
-                      <small>{destinations[p.destination]}</small> {money(p.price)}
+                      <small>{destinations[p.destination]}</small> {p.price&&money(p.price)}
                     </p>
                   </div>
+                  {p.type==="PIZZA"?<button disabled={disabled||lines.length>=50} onClick={()=>mount(p)}>Montar pizza</button>:
                   <div className="quick">
                     <div className="step">
                       {i !== undefined && (
@@ -143,7 +146,7 @@ export function Menu({
                         + obs
                       </button>
                     )}
-                  </div>
+                  </div>}
                 </div>
               );
             })}

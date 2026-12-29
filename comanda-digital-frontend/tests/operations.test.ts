@@ -60,11 +60,11 @@ it("preserva texto, inclusive duplicatas decididas pelo Spring, e encaminha some
   expect(api.mock.calls[0][1].headers).toEqual({"Idempotency-Key":id,Authorization:"Bearer test","Content-Type":"application/json"});
 });
 
-it("projeta o cartão sem campos financeiros e soma centavos acima do limite seguro de number",()=>{
+it("rejeita cartão com campos financeiros e soma centavos acima do limite seguro de number",()=>{
   const row={orderId:id,serviceType:"TABLE",tableLabel:"1",customerLabel:null,number:"123456789",batchId:id,itemId:id,
-    productName:"Pão",quantity:1,notes:null,sentAt:"2026",startedAt:null,readyAt:null,destination:"BAR",productionStatus:"PENDING",
+    itemType:"SIMPLE",productName:"Pão",quantity:1,notes:null,sentAt:"2026",startedAt:null,readyAt:null,destination:"BAR",productionStatus:"PENDING",
     version:0,price:"6.00",subtotal:"6.00",payment:"PIX",status:"OPEN"};
-  expect(JSON.stringify(operationResult("kitchen",{items:[row],page:0,size:1,totalElements:1},200))).not.toMatch(/price|subtotal|PIX|OPEN/);
+  expect(()=>operationResult("kitchen",{items:[row],page:0,size:1,totalElements:1},200)).toThrow();
   expect(estimate([{productId:id,quantity:999,name:"A",expectedUnitPrice:"999999999999.99"}])).toBe("R$ 998.999.999.999.990,01");
 });
 

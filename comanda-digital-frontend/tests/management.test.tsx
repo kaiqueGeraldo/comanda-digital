@@ -25,7 +25,7 @@ it("mantém a seleção de categoria da segunda página e converte o preço",asy
   fireEvent.change(screen.getByLabelText("Preço (R$)"),{target:{value:"1.234,50"}});
   fireEvent.click(screen.getByText("Salvar"));
   await waitFor(()=>expect(finish).toHaveBeenCalledOnce());
-  expect(JSON.parse(api.mock.lastCall?.[1].body)).toEqual({categoryId:"b",name:"Café",price:"1234.50",destination:"KITCHEN"});
+  expect(JSON.parse(api.mock.lastCall?.[1].body)).toEqual({type:"SIMPLE",categoryId:"b",name:"Café",price:"1234.50",destination:"KITCHEN"});
 });
 
 it("mantém o gerente em leitura e recupera a consulta após falha",async()=>{

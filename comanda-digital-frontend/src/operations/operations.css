@@ -113,3 +113,17 @@
   .salao.selected .tables {grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
   .detail {padding-inline:28px}
 }
+
+.pizza-builder {display:flex;flex-direction:column;min-height:0;max-height:65dvh;gap:16px}
+.pizza-scroll {overflow:auto;overscroll-behavior:contain;padding:4px;scroll-padding:12px}
+.pizza-builder legend {font-weight:800;font-size:18px;padding-block:10px}
+.pizza-builder fieldset label {display:flex;align-items:center;gap:10px;min-height:52px;padding:10px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.pizza-builder label:has(:checked) {background:var(--tint);border-radius:10px}
+.pizza-builder small {margin-left:auto;font-weight:700}
+.pizza-builder footer {border-top:1px solid var(--border);padding-top:12px}
+.ingredients {display:grid;gap:6px;overflow-wrap:anywhere;margin-block:8px}
+.production .ingredients {font-size:22px;font-weight:750}
+.production .ingredients small {font-size:17px;line-height:1.5;color:inherit}
+.production .ingredients strong {color:var(--warning)}
+.cozinha .ingredients strong {color:#fde68a}
+.production h3 {font-size:28px}

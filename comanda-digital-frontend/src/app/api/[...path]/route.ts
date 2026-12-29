@@ -28,6 +28,8 @@ const messages = new Map([
   ["ACCOUNT_CONFLICT","Não foi possível usar esses dados. Revise o cadastro."],
   ["TABLE_CONFLICT","Essa identificação já está em uso."],
   ["CATEGORY_CONFLICT","Esse nome de categoria já está em uso."],
+  ["SIZE_CONFLICT","Esse tamanho já existe."],["FLAVOR_CONFLICT","Esse sabor já existe."],
+  ["OPTION_CONFLICT","Essa opção já existe."],
   ["PRODUCT_CONFLICT","Esse nome de produto já está em uso nesta categoria."],
   ["UNSUPPORTED_MEDIA_TYPE", "Envie os dados em JSON."],
   ["FORBIDDEN","Acesso negado."], ["PASSWORD_CHANGE_REQUIRED","Altere sua senha."],
@@ -48,7 +50,7 @@ async function failure(response: Response, store: boolean, operational: boolean,
     : store && code === "INVALID_TRANSITION" ? "Cadastro já está nessa situação." : messages.get(code);
   if (!message) throw new Error();
   const safe = fields && Object.fromEntries(Object.keys(fields)
-    .filter(key => /^(items|notes|quantity|productId|expectedUnitPrice|tableId|customerLabel|serviceType|reason|method|receivedAmount|overrideReason|overridePendingProduction|productionStatus|ids|id|page|size|version|active|role|temporaryPassword|label|capacity|categoryId|destination|price|serviceFeePercentage|pizzaPricingRule|allowWaiterCloseOrder|businessDayStart|email|password|currentPassword|newPassword|name|displayName|slug|timezone|owner\.(name|email|temporaryPassword))$/.test(key))
+    .filter(key => /^(type|pizza|sizeId|flavorIds|addonIds|expectedPricingRule|crustId|maxFlavors|kind|prices|unavailable|optionId|flavorId|items|notes|quantity|productId|expectedUnitPrice|tableId|customerLabel|serviceType|reason|method|receivedAmount|overrideReason|overridePendingProduction|productionStatus|ids|id|page|size|version|active|role|temporaryPassword|label|capacity|categoryId|destination|price|serviceFeePercentage|pizzaPricingRule|allowWaiterCloseOrder|businessDayStart|email|password|currentPassword|newPassword|name|displayName|slug|timezone|owner\.(name|email|temporaryPassword))$/.test(key))
     .map(key => [key, key === "currentPassword" ? "Confira a senha atual." : "Confira este campo."]));
   const result = problem(response.status, code, message, safe);
   const retry = response.headers.get("Retry-After");
@@ -129,7 +131,7 @@ async function route(req: NextRequest) {
     const raw = await validatedBody(req,data => op ? operationBody(op.name,data)
       : store ? validStoreBody(store.resource,method,data) : !!payload(path,method,data),
       op ? 128*1024 : 16384,()=>{large=true;});
-    if (large && op) return problem(413,"PAYLOAD_TOO_LARGE","Envie menos dados.");
+    if (large && (op || store)) return problem(413,"PAYLOAD_TOO_LARGE","Envie menos dados.");
     if (!raw) return bad();
     body = raw;
   }
