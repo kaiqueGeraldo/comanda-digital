@@ -11,7 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
-public record Orders(JdbcTemplate db, Audit audit) {
+public record Orders(JdbcTemplate db, Audit audit, org.springframework.context.ApplicationEventPublisher events) {
     public record Order(UUID id,String number,UUID table,String status,long version) {
         public String type() { return table==null?"COUNTER":"TABLE"; }
         public Map<String,Object> state(String next,long revision) {
@@ -119,6 +119,7 @@ public record Orders(JdbcTemplate db, Audit audit) {
         boolean opening="ORDER_OPENED".equals(action);
         changes.put("status",opening?next:Map.of("before",order.status,"after",next));
         changes.put("version",opening?0:Map.of("before",order.version,"after",order.version+1));
+        events.publishEvent(br.com.comanda.shared.Signal.order(ctx.tenant(),action,order.id));
         audit.record(ctx.audit(),ctx.tenant(),"CUSTOMER_ORDER",order.id,action,changes,reason);
     }
 }

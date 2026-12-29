@@ -4,7 +4,7 @@ import { Badge, EmptyState } from "../components/ui";
 import { Modal } from "../components/ui/modal";
 import { Tabs } from "./live";
 import { Cart } from "./cart";
-import { identify, labels, methods, money, restore, save, type Detail, type Line } from "./model";
+import { identify, labels, methods, money, type Detail } from "./model";
 import type { Act } from "./workstation";
 
 export function Consumption({
@@ -12,6 +12,7 @@ export function Consumption({
   checkout,
   manager,
   disabled,
+  fresh,
   act,
   storage,
   epoch,
@@ -21,6 +22,7 @@ export function Consumption({
   checkout: boolean;
   manager: boolean;
   disabled: boolean;
+  fresh: boolean;
   act: Act;
   storage: string;
   epoch: number;
@@ -68,7 +70,7 @@ export function Consumption({
           )}
 
           {active && (
-            <fieldset disabled={disabled} className="stack">
+            <fieldset disabled={disabled || !fresh} className="stack">
               {!empty && (
                 <button
                   onClick={() =>
@@ -197,18 +199,8 @@ export function Consumption({
           )}
         </div>
       )}
-      {!checkout && open && <Cart showMenu={menu} {...{ storage, version, epoch, act, disabled, changed }} />}
-      {!checkout && !open && <SavedDraft storage={storage} changed={changed} />}
+      {!checkout && <Cart showMenu={menu} blocked={!open || !fresh} closed={!open}
+        {...{ storage, version, epoch, act, disabled, changed }} />}
     </>
   );
-}
-
-function SavedDraft({ storage, changed }: { storage: string; changed: (ok: boolean) => void }) {
-  const draft = restore<{ lines: Line[] }>(storage);
-  return draft ? (
-    <div>
-      <p>Rascunho não enviado · {draft.lines.map((l) => l.name).join(", ")}</p>
-      <button onClick={() => changed(save(storage))}>Descartar rascunho</button>
-    </div>
-  ) : null;
 }

@@ -201,3 +201,43 @@ it("pagina, preserva sessão em conflitos e não ecoa detalhes nem os registra",
     expect(log).not.toHaveBeenCalled();
   } finally { log.mockRestore(); }
 });
+
+it("valida a origem pública em execução antes de emitir e preserva cookie e Retry-After", async()=>{
+  vi.stubEnv("NODE_ENV","production");
+  vi.stubEnv("API_URL","http://127.0.0.1:8180");
+  vi.stubEnv("PUBLIC_API_URL",undefined);
+  const issue=(source=origin,body?:string,query="")=>POST(new NextRequest(origin+"/api/events/tickets"+query,{
+    method:"POST",body,headers:{...(source?{origin:source}:{}),cookie:"cd_session=session"},
+  }));
+  for(const source of ["","null",origin+", "+origin]){
+    const res=await issue(source);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("INVALID_ORIGIN");
+  }
+  expect((await issue(origin,"{}")).status).toBe(400);
+  expect((await issue(origin,undefined,"?extra")).status).toBe(400);
+  const external="https://web.example.test";
+  vi.stubEnv("APP_ORIGIN",external);
+  for(const url of [undefined,"","http://api.example.test","https://u@api","https://api/path","https://api?x","https://api#x"]){
+    vi.stubEnv("PUBLIC_API_URL",url);
+    expect((await issue(external)).status).toBe(503);
+  }
+  expect(fetchApi).not.toHaveBeenCalled();
+  vi.stubEnv("APP_ORIGIN",origin);
+  for(const url of [undefined,"http://[::1]:8100","https://api.example.test"]){
+    vi.stubEnv("PUBLIC_API_URL",url);
+    const data={ticket:"A".repeat(43),expiresAt:new Date(Date.now()+30000).toISOString()};
+    fetchApi.mockResolvedValueOnce(Response.json(data,{status:201}));
+    const response=await issue();
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({...data,streamUrl:(url??"http://127.0.0.1:8180")+"/events/stream"});
+    expect(response.headers.get("cache-control")).toContain("no-store");
+  }
+  for(const value of ["5","0","-3","bad"]){
+    fetchApi.mockResolvedValueOnce(Response.json({code:"EVENT_LIMIT_REACHED"},{status:429,headers:{"Retry-After":value}}));
+    const res=await issue();
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe(value==="5"?"5":null);
+    expect(res.headers.has("set-cookie")).toBe(false);
+  }
+});

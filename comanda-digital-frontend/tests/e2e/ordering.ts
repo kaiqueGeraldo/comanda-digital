@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Browser, type APIRequestContext } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 export async function matrix(api:APIRequestContext,origin:string,role:string) {
@@ -26,6 +27,33 @@ export async function ordering(browser:Browser,origin:string,password:string,own
     const context=await browser.newContext({baseURL:origin,viewport:{width,height:880}});
     expect((await context.request.post("/api/auth/login",{headers,data:{email:role+"@example.test",password}})).status()).toBe(200);
     const page=await context.newPage();
+    if (role==="kitchen") await page.addInitScript(()=>{
+      let pulses=0;
+      const start=OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start=function(when?:number) {
+        start.call(this,when);
+        pulses++;
+      };
+      Object.assign(window,{pulses:()=>pulses});
+      const Native=EventSource;
+      let last="", beforeCut="", blocked=false, interrupt:(()=>void)|undefined;
+      window.EventSource=class extends Native {
+        constructor(url:string|URL,options?:EventSourceInit) {
+          super(url,options);
+          interrupt=()=>{this.close();this.dispatchEvent(new Event("error"));};
+          last=String(url);
+          if(blocked) {
+            this.close();
+            queueMicrotask(()=>this.dispatchEvent(new Event("error")));
+          }
+        }
+      };
+      Object.assign(window,{
+        cut:()=>{beforeCut=last;blocked=true;interrupt?.();},
+        resumeChannel:()=>{blocked=false;window.dispatchEvent(new Event("online"));},
+        replacedChannel:()=>!!beforeCut && !!last && last!==beforeCut,
+      });
+    });
     await page.goto("/inicio");
     return page;
   };
@@ -130,7 +158,134 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await click(floor,"Prontos");
   await click(floor,"Marcar como entregue");
   await expect(floor.getByText("Nenhum resultado.")).toBeVisible();
-  for(const page of [floor,kitchen,till]) {
+  const pages=[floor,kitchen,till];
+  let reads=0, kitchenReads=0, attempts=0;
+  const readTimes:number[]=[];
+  for(const page of pages) {
+    await expect(page.locator(".sync")).toHaveText(/Conectado/);
+    page.on("request",r=>{
+      const path=new URL(r.url()).pathname;
+      if(page===kitchen && path==="/api/events/tickets") attempts++;
+      if(r.method()==="GET" && /^\/api\/(orders|kitchen)/.test(path)) {
+        reads++;
+        if(page===kitchen) { kitchenReads++; readTimes.push(Date.now()); }
+      }
+    });
+  }
+  await floor.waitForTimeout(600);
+  reads=0;
+  await floor.waitForTimeout(15000);
+  expect(reads).toBe(0);
+
+  for(const [name,price,destination] of [["Café","6.00","BAR"],["Sanduíche","18.00","KITCHEN"]])
+    expect((await owner.post("/api/store/products",{headers,data:{name,price,destination,categoryId:p.categoryId}})).status()).toBe(201);
+  await click(till,"Voltar");
+  await click(till,"Todas");
+  await till.getByRole("searchbox").fill("");
+  await click(floor,"Mesas");
+  await first.click();
+  await confirm(floor);
+  const fast={timeout:3000};
+  await expect(till.locator(".summary").filter({hasText:"Mesa 01"})).toBeVisible(fast);
+  await click(kitchen,"Ativar som");
+  await expect(kitchen.getByText("Som ativo")).toBeVisible();
+  await click(floor,"Adicionar Café");
+  await click(floor,"Adicionar Café");
+  await click(floor,"Adicionar Sanduíche");
+  await cart.click();
+  await click(floor,"Enviar pedido");
+  await confirm(floor);
+  await expect(kitchen.locator(".production.new")).toHaveCount(2,fast);
+  await expect(till.locator(".summary")).toContainText("30,00",fast);
+  expect(await kitchen.evaluate(()=>Reflect.get(window,"pulses")())).toBe(1);
+  for(const width of [360,820,1280]) {
+    await kitchen.setViewportSize({width,height:880});
+    await capture(kitchen,"cozinha-ao-vivo-"+width);
+    await expect(kitchen.locator(".top .sync")).toHaveCount(1);
+  }
+  await till.locator(".summary").click();
+  await till.getByRole("radio",{name:"Pix"}).check();
+  await click(floor,"Voltar");
+  for (const n of [1,2]) {
+    await kitchen.getByRole("button",{name:"Iniciar preparo"}).first().click();
+    await click(kitchen,"Marcar como pronto");
+    await expect(floor.locator(".floor-nav b")).toHaveText(String(n),fast);
+  }
+  await click(floor,"Prontos");
+  await floor.getByRole("button",{name:"Marcar como entregue"}).first().click();
+  await expect(floor.getByRole("button",{name:"Marcar como entregue"})).toHaveCount(1,fast);
+  await click(floor,"Marcar como entregue");
+  await expect(floor.getByRole("button",{name:"Marcar como entregue"})).toHaveCount(0,fast);
+  await click(floor,"Mesas");
+  await floor.getByRole("button",{name:/Mesa 01.*Ocupada/}).click();
+  await click(floor,"Comanda");
+  await click(till,"Receber pagamento");
+  await click(floor,"Solicitar conta");
+  await confirm(floor);
+  const modal=till.getByRole("dialog");
+  await expect(modal.getByText("Confirmar",{exact:true})).toBeDisabled(fast);
+  await expect(modal.getByText(/A comanda mudou/)).toBeVisible(fast);
+  await till.keyboard.press("Escape");
+  await expect(till.getByText("Reabrir comanda")).toBeVisible(fast);
+  await click(floor,"Voltar");
+  await click(till,"Receber pagamento");
+  await confirm(till);
+  await expect(first).toBeVisible(fast);
+
+  const command=async(path:string,data:object)=>{
+    const result=await owner.post("/api/orders"+path,{headers:{...headers,"Idempotency-Key":randomUUID()},data});
+    expect(result.status()).toBe(201);
+    return result.json();
+  };
+  const counter=await command("",{serviceType:"COUNTER",customerLabel:"SSE-05"});
+  await click(floor,"Balcão");
+  await floor.getByRole("button",{name:/SSE-05/}).click();
+  await click(floor,"Adicionar Suco");
+  await cart.click();
+  const notes=floor.getByLabel("Observação");
+  await notes.fill("Sem gelo");
+  await notes.press("ArrowLeft");
+  readTimes.length=0;
+  kitchenReads=0;
+  await kitchen.evaluate(()=>Reflect.get(window,"cut")());
+  await command("/"+counter.orderId+"/batches",{version:0,items:[{productId:p.id,quantity:1,expectedUnitPrice:"13.50"}]});
+  await expect(floor.getByText("Revisei a comanda")).toBeVisible(fast);
+  await expect(notes).toBeFocused();
+  expect(await notes.evaluate(el=>(el as HTMLInputElement).selectionStart)).toBe(7);
+  await command("/"+counter.orderId+"/payments",{version:1,method:"PIX",receivedAmount:"13.50"});
+  await expect(floor.getByText(/Rascunho preservado/)).toBeVisible(fast);
+  await expect(notes).toHaveValue("Sem gelo");
+  await expect(floor.getByText("Enviar pedido")).toBeDisabled();
+  await click(floor,"Descartar rascunho");
+  await expect(kitchen.getByText(/SSE-05/)).toBeVisible({timeout:6200});
+  await expect(kitchen.locator(".production.new")).toHaveCount(0);
+  await expect.poll(()=>kitchenReads,{timeout:12500}).toBeGreaterThanOrEqual(3);
+  for (const n of [1,2]) expect(readTimes[n]-readTimes[n-1]).toBeGreaterThanOrEqual(4500);
+  const beforeResume=kitchenReads;
+  await kitchen.evaluate(()=>Reflect.get(window,"resumeChannel")());
+  await expect(kitchen.locator(".sync")).toHaveText(/Conectado/,fast);
+  expect(await kitchen.evaluate(()=>Reflect.get(window,"replacedChannel")())).toBe(true);
+  await expect.poll(()=>kitchenReads,fast).toBeGreaterThan(beforeResume);
+  await kitchen.waitForTimeout(500);
+  kitchenReads=0;
+  await kitchen.waitForTimeout(5500);
+  expect(kitchenReads).toBe(0);
+  if (!/^cd002-test-[a-f0-9]{32}$/.test(process.env.COMPOSE_PROJECT_NAME ?? "")) throw new Error("Exige Compose descartável");
+  execFileSync("docker",["compose","restart","api"],{stdio:"ignore"});
+  await expect(kitchen.locator(".sync")).not.toHaveText(/Conectado/);
+  await expect(kitchen.locator(".sync")).toHaveText(/Conectado/,{timeout:90000});
+  await expect(kitchen.getByText(/SSE-05/)).toBeVisible();
+  await expect(kitchen.locator(".production.new")).toHaveCount(0);
+  expect(await kitchen.evaluate(()=>Reflect.get(window,"pulses")())).toBe(1);
+  const team=await (await owner.get("/api/store/team")).json();
+  const cook=team.items.find((row:{role:string})=>row.role==="KITCHEN");
+  expect((await owner.patch("/api/store/team/"+cook.id+"/status",{headers,data:{active:false,version:cook.version}})).status()).toBe(200);
+  await expect(kitchen.getByText(/Sessão inválida/)).toBeVisible({timeout:2000});
+  await kitchen.waitForTimeout(300);
+  const stopped=kitchenReads+attempts;
+  await kitchen.waitForTimeout(35000);
+  expect(kitchenReads+attempts).toBe(stopped);
+  for(const page of pages) {
     await fits(page);
     await page.context().close();
   }

@@ -12,7 +12,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-public record Items(Commands commands,JdbcTemplate db,Audit audit) {
+public record Items(Commands commands,JdbcTemplate db,Audit audit,org.springframework.context.ApplicationEventPublisher events) {
     public enum Step {
         START("PENDING","IN_PROGRESS","started","b.sent_at","ITEM_STARTED"),
         READY("IN_PROGRESS","READY","ready","i.started_at","ITEM_READY"),
@@ -38,7 +38,7 @@ public record Items(Commands commands,JdbcTemplate db,Audit audit) {
                 %1$s_by=?,%1$s_at=greatest(clock_timestamp(),%2$s)
                 from order_batch b where b.id=i.batch_id and b.tenant_id=i.tenant_id
                 and i.tenant_id=? and i.id=? and i.version=? and i.production_status=?
-                returning i.batch_id,i.%1$s_at as changed
+                returning b.order_id,i.destination_snapshot,i.batch_id,i.%1$s_at as changed
                 """.formatted(step.column,step.previous),step.to,ctx.actor(),ctx.tenant(),id,version,step.from);
         if (rows.isEmpty()) {
             long current=db.queryForList("select version from order_item where tenant_id=? and id=?",
@@ -47,6 +47,8 @@ public record Items(Commands commands,JdbcTemplate db,Audit audit) {
             throw Commands.invalidState();
         }
         var row=rows.getFirst();
+        events.publishEvent(br.com.comanda.shared.Signal.item(ctx.tenant(),step.event,(UUID)row.get("order_id"),
+                id,(String)row.get("destination_snapshot"),((Timestamp)row.get("changed")).toInstant()));
         audit.record(ctx.audit(),ctx.tenant(),"ORDER_ITEM",id,step.event,Map.of("batchId",row.get("batch_id"),
                 "productionStatus",Map.of("before",step.from,"after",step.to),"version",Map.of("before",version,"after",version+1)));
         return Map.of("itemId",id,"productionStatus",step.to,"version",version+1,"changedAt",((Timestamp)row.get("changed")).toInstant());

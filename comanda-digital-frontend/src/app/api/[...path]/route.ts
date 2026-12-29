@@ -18,6 +18,7 @@ function cookie(response: NextResponse, value = "", expiresAt = 0) {
 }
 
 const messages = new Map([
+  ["EVENT_LIMIT_REACHED","Limite de conexões ou tickets atingido."],
   ["PAYLOAD_TOO_LARGE","Envie menos dados."],["IDEMPOTENCY_CONFLICT","Chave já usada em outra ação."],
   ["TABLE_INACTIVE","Mesa inativa."],
   ["PRICE_CHANGED","O preço mudou. Revise o carrinho."],["PRODUCT_UNAVAILABLE","Remova ou substitua o produto indisponível."],
@@ -49,7 +50,12 @@ async function failure(response: Response, store: boolean, operational: boolean,
   const safe = fields && Object.fromEntries(Object.keys(fields)
     .filter(key => /^(items|notes|quantity|productId|expectedUnitPrice|tableId|customerLabel|serviceType|reason|method|receivedAmount|overrideReason|overridePendingProduction|productionStatus|ids|id|page|size|version|active|role|temporaryPassword|label|capacity|categoryId|destination|price|serviceFeePercentage|pizzaPricingRule|allowWaiterCloseOrder|businessDayStart|email|password|currentPassword|newPassword|name|displayName|slug|timezone|owner\.(name|email|temporaryPassword))$/.test(key))
     .map(key => [key, key === "currentPassword" ? "Confira a senha atual." : "Confira este campo."]));
-  return problem(response.status, code, message, safe);
+  const result = problem(response.status, code, message, safe);
+  const retry = response.headers.get("Retry-After");
+  if (response.status === 429 && code === "EVENT_LIMIT_REACHED" && retry &&
+      /^[1-9]\d*$/.test(retry) && Number.isSafeInteger(Number(retry)))
+    result.headers.set("Retry-After", retry);
+  return result;
 }
 
 async function hasLogoutBody(body: ReadableStream<Uint8Array>) {
@@ -70,12 +76,28 @@ async function hasLogoutBody(body: ReadableStream<Uint8Array>) {
   }
 }
 
+function streamEndpoint() {
+  const local = (url: URL) => ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  function origin(value?: string) {
+    if (!value || !/^https?:\/\/[^\s/@?#\\]+$/.test(value) || value.endsWith(":") || value.includes("*")) throw new Error();
+    const url = new URL(value);
+    if (local(url) && !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(value)) throw new Error();
+    if (url.port === "0" || (url.protocol !== "https:" && !local(url))) throw new Error();
+    return url;
+  }
+  const configured = process.env.PUBLIC_API_URL;
+  const api = origin(configured === undefined ? process.env.API_URL : configured);
+  if (configured === undefined && (!local(api) || !local(origin(process.env.APP_ORIGIN)))) throw new Error();
+  return api.origin + "/events/stream";
+}
+
 async function route(req: NextRequest) {
   const path = req.nextUrl.pathname.slice(4);
   const method = req.method;
   const store = storeRoute(path);
   const op = operation(path,method);
-  const methods = op?.methods ?? store?.methods ?? allowed(path);
+  const ticket = path === "/events/tickets";
+  const methods = ticket ? ["POST"] : op?.methods ?? store?.methods ?? allowed(path);
   if (!methods) return problem(404, "NOT_FOUND", "Rota desconhecida.");
   if (!methods.includes(method)) return problem(405, "METHOD_NOT_ALLOWED", "Método não permitido.");
   const origin = process.env.APP_ORIGIN;
@@ -98,8 +120,9 @@ async function route(req: NextRequest) {
   const key = op && method==="POST" ? req.headers.get("Idempotency-Key") ?? "" : undefined;
   if (key!==undefined && !canonical.test(key)) return bad();
   let body;
-  if (logout && req.body && await hasLogoutBody(req.body)) return bad();
-  if (method !== "GET" && !logout) {
+  if (ticket && (req.nextUrl.search || req.headers.has("Idempotency-Key"))) return bad();
+  if ((ticket || logout) && req.body && await hasLogoutBody(req.body)) return bad();
+  if (method !== "GET" && !logout && !ticket) {
     if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers.get("content-type") ?? ""))
       return problem(415,"UNSUPPORTED_MEDIA_TYPE","Envie os dados em JSON.");
     let large=false;
@@ -112,6 +135,7 @@ async function route(req: NextRequest) {
   }
 
   try {
+    const streamUrl = ticket ? streamEndpoint() : undefined;
     const response = await backend(method, path + query, token, body, key);
     if (logout && response.status !== 204) return unconfirmed();
     if (response.status === 401 && !login) return invalid();
@@ -125,6 +149,13 @@ async function route(req: NextRequest) {
       return cookie(new NextResponse(null, { status: 204, headers }));
     }
     const data = await response.json();
+    if (ticket) {
+      if (response.status !== 201 || Object.keys(data).length !== 2 || typeof data.ticket !== "string" ||
+          !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(data.ticket) || typeof data.expiresAt !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(data.expiresAt) ||
+          !(Date.parse(data.expiresAt) > Date.now())) throw new Error();
+      return NextResponse.json({ ticket: data.ticket, expiresAt: data.expiresAt, streamUrl }, { status:201, headers });
+    }
     if (op) return NextResponse.json(operationResult(op.name,data,response.status),{headers,status:response.status});
     if (store) {
       if (response.status !== (method === "POST" ? 201 : 200)) throw new Error();

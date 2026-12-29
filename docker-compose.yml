@@ -20,6 +20,7 @@ services:
     ports:
       - "127.0.0.1:${CD_API_PORT:-8180}:8180"
     environment:
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3100}
       DB_URL: jdbc:postgresql://db:5432/comanda
       DB_USER: comanda
       DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD}

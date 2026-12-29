@@ -41,6 +41,7 @@ abstract class ApiFixture {
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry r) {
         db.start();
+        r.add("APP_ORIGIN", () -> "http://localhost:3100");
         r.add("DB_URL", db::getJdbcUrl);
         r.add("DB_USER", db::getUsername);
         r.add("DB_PASSWORD", db::getPassword);
@@ -57,7 +58,7 @@ abstract class ApiFixture {
                 org.springframework.security.config.annotation.web.builders.HttpSecurity http,
                 Tokens tokens, ObjectMapper mapper) throws Exception {
             return http.securityMatcher("/scoped/**")
-                    .addFilterBefore(new Security.Bearer(tokens,mapper),
+                    .addFilterBefore(new Security.Bearer(tokens,mapper,"http://localhost:3100"),
                             org.springframework.security.web.authentication.AnonymousAuthenticationFilter.class)
                     .authorizeHttpRequests(c -> c.anyRequest().hasRole("OWNER")).build();
         }

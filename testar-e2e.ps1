@@ -2,7 +2,7 @@
 param([switch]$Desenvolvimento)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
-$keys = 'DB_PASSWORD','JWT_SECRET','ADMIN_EMAIL','ADMIN_PASSWORD','COMPOSE_PROJECT_NAME','CD_E2E_DEV','CD_API_PORT','CD_WEB_PORT'
+$keys = 'DB_PASSWORD','JWT_SECRET','ADMIN_EMAIL','ADMIN_PASSWORD','COMPOSE_PROJECT_NAME','CD_E2E_DEV','CD_API_PORT','CD_WEB_PORT','APP_ORIGIN','PUBLIC_API_URL'
 $server = $null
 $previous = @{}
 foreach ($key in $keys) { $previous[$key] = [Environment]::GetEnvironmentVariable($key) }
@@ -20,6 +20,8 @@ try {
         $api.Stop()
         $web.Stop()
     }
+    $env:APP_ORIGIN = "http://localhost:$env:CD_WEB_PORT"
+    $env:PUBLIC_API_URL = $null
     $env:DB_PASSWORD = [guid]::NewGuid().ToString('N')
     $env:JWT_SECRET = [guid]::NewGuid().ToString('N')
     $env:ADMIN_EMAIL = 'admin@example.test'
@@ -60,7 +62,11 @@ try {
     }
     Set-Location $PSScriptRoot
     docker compose -p $project down --volumes
-    foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
+
+    foreach ($key in $previous.Keys) {
+        if ($null -eq $previous[$key]) { Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue }
+        else { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
+    }
     Pop-Location
 }
 if ($Desenvolvimento -and (Get-NetTCPConnection -LocalPort 3100 -State Listen -ErrorAction SilentlyContinue)) {

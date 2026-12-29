@@ -1,0 +1,670 @@
+# Revisão externa da especificação CD-005 — v1
+
+Atue como revisor técnico independente da Comanda Digital. Avalie se a especificação de tempo real está pronta para implementação à luz dos seis documentos de referência. A autorização pontual do usuário permite somente especificar CD-005 e consolidar esta revisão, apesar do limite anterior em AGENTS.md. Não implemente nem proponha ADRs ou detalhamento de slices futuros. A equipe informa CI verde para a base 1604ac2. Os critérios do CD-005 são futuros.
+
+**Decisões fechadas.** Uma réplica online, PostgreSQL como fonte de verdade, REST pelo BFF, ticket opaco de uso único em memória, SSE direto no Spring, sinais após commit, isolamento por unidade e perfil, revogação ativa, contingência de 5 s e Design System do CD-004. O intervalo periódico anterior fica suspenso com SSE saudável. Preservar auditoria, idempotência, fila independente da quitação e confirmação definitiva pelo servidor. Sem migration ou infraestrutura distribuída.
+
+**Questões em aberto.** As cotas, prazos e memória são coerentes com clientes lentos? Que medições em Vercel e Railway faltam? A política de alertas ao vivo atende a filas paginadas e lotes mistos? Procure contraexemplos de replay, abertura concorrente à revogação, vazamento para KITCHEN ou outra unidade, perda de atualização entre páginas, reconexão automática indevida, regressão de foco ou rascunho e pagamento com snapshot vencido. Verifique a viabilidade das provas em três contextos, incluindo erro opaco do EventSource. Diferencie decisões de produto de defeitos demonstráveis.
+
+**Resposta em pt-BR.** Ordene achados por gravidade crítica, alta, média e baixa. Para cada um cite arquivo, seção e evidência textual, cenário reproduzível, impacto, recomendação mínima e teste de aceite. Separe bloqueios, lacunas de evidência e riscos residuais. Encerre com parecer de aprovação, aprovação com ressalvas ou revisão necessária. Não presuma testes realizados.
+
+Material de 28/12/2026. Sete arquivos integrais, com caminhos relativos à origem.
+
+---
+
+## Arquivo original — docs/slices/CD-005.md
+
+# CD-005 — Tempo real em réplica única via SSE
+
+**Proposta para revisão. Somente especificação.** A autorização pontual cobre este texto e o pacote de revisão. A base é o [CD-004](CD-004.md) com o [Design System](../DESIGN_SYSTEM.md) em 1604ac2. Aplicam-se [AGENTS.md](../../AGENTS.md), [arquitetura](../ARCHITECTURE.md), [domínio](../DOMAIN_AND_RULES.md) e [roadmap](../SLICES.md). Os critérios abaixo são provas futuras.
+
+**Resultado esperado.** Em três dispositivos, o garçom envia um lote, a cozinha percebe a chegada e o caixa acompanha o consumo sem atualização manual. Se o canal cair, a operação continua via REST enquanto houver rede. PostgreSQL permanece a fonte de verdade. Um sinal invalida uma leitura. Só a resposta definitiva do comando ou de seu replay confirma envio ou pagamento.
+
+## Responsabilidades
+
+| Fronteira | Responsabilidade no CD-005 |
+| --- | --- |
+| Next.js e BFF | Emitir pedido autenticado de ticket, resolver endereço público em execução e manter REST no BFF. Coordenar um stream por estação montada na aba, compartilhado pelas visões |
+| identity | Reutilizar Security, Tokens e a expiração verificada da conta. Autorizar emissão e consumo, derivar canais, sinalizar revogação de conta |
+| tenant | Sinalizar desativação da unidade e acionar identity nas alterações de equipe que invalidam sessões |
+| ordering | Emitir mudanças efetivas de mesa, comanda, lote e item, inclusive entrega e fechamento coordenado por billing |
+| kitchen | Manter filtros e transições sobre os itens originais. Definir projeção permitida para preparo, sem emitir novamente a transição de ordering |
+| billing | Emitir confirmação do pagamento na mesma transação do fechamento |
+| Infraestrutura técnica em shared | Registro local de tickets e conexões, entrega SSE, limites, expiração e limpeza. Receber referências imutáveis e permissões já decididas pelos módulos |
+| catalog, audit e reporting | Sem novas responsabilidades. Preservar snapshots e auditoria transacional. Não usar registros de auditoria como mensagens |
+
+Sem nova entidade de negócio, dependência entre repositórios ou mudança nas permissões de comandos. Gestão produz sinais de mesa e revogações, sem assinar stream em /gestao.
+
+## Fronteira HTTP
+
+### Emissão
+
+1. Navegador envia `POST /api/events/tickets` sem corpo, query ou chave de idempotência. BFF aceita apenas Origin único e exatamente igual a `APP_ORIGIN` (esquema, host e porta). Ausente, null ou diferente resulta em 403 FORBIDDEN. Ler somente a sessão de `cd_session` HttpOnly, SameSite=Lax, Path=/, Secure em produção. Nunca aceitar Bearer do navegador como substituto.
+2. BFF chama `POST /events/tickets` em `API_URL` com Bearer montado no servidor, sem corpo, repasse de cookies, redirects ou CORS público. Spring autentica como nas demais rotas. Sessão ausente, expirada ou revogada dá 401 INVALID_SESSION. Conta autenticada com mustChangePassword=true recebe 403 PASSWORD_CHANGE_REQUIRED antes de conferir perfil. ADMIN sem pendência recebe 403 FORBIDDEN. Somente OWNER, MANAGER, WAITER, CASHIER e KITCHEN ativos com unidade ativa recebem ticket.
+3. Spring retorna **201** com exatamente `{ ticket, expiresAt }`. Gerar 32 bytes por gerador criptograficamente seguro, base64url canônico sem padding (43 caracteres), opaco e distinto por emissão. Inserção atômica sem sobrescrever em colisão. Guardar em memória pelo resumo SHA-256 do ticket, com actorId, tenantId, role, authVersion, jwtExpiresAt, canais e expiresAt. Vencimento UTC ISO 8601 no menor entre agora + 30 s e o exp verificado do JWT. Não guardar o JWT.
+4. BFF valida a resposta e devolve **201** com exatamente `{ ticket, streamUrl, expiresAt }`. streamUrl é URL absoluta terminada em `/events/stream`, sem query. Resolver no servidor a cada requisição por `PUBLIC_API_URL`, origem HTTPS pública configurada, sem credenciais, caminho extra, query ou fragmento. Apenas local/E2E em loopback admite HTTP e fallback para `API_URL`. Configuração inválida ou ausente em produção falha com 503 antes da emissão. Nunca inferir do Host, de parâmetros ou de `NEXT_PUBLIC_*`.
+
+Nos dois POST rejeitar corpo inclusive JSON vazio e query com 400 VALIDATION_ERROR. Aplicar `Cache-Control: private, no-store` em sucessos e erros das três rotas. Preservar envelope code e message em pt-BR para a mensagem, 404 para rota desconhecida, 405 para método indevido e 503 para indisponibilidade. Somente 401 de sessão no BFF limpa cookie. Não cachear nem persistir no cliente. Cada tentativa de reconexão solicita uma emissão independente.
+
+### Assinatura direta
+
+- Criar EventSource com `streamUrl` e um único parâmetro `ticket` codificado, withCredentials=false. Nenhum endpoint de stream no Next.js. Em Spring Security isolar exatamente `GET /events/stream` do filtro Bearer, manter negação por padrão e tratar redispatch assíncrono apenas da requisição já admitida. Nenhum cookie, JWT ou cabeçalho alternativo autentica esse GET.
+- Exigir Origin igual a APP_ORIGIN antes de consumir. Recusar origem ausente, null, múltipla ou divergente com 403 sem permitir leitura cross-origin. Somente nesse caminho permitir CORS para GET, `Access-Control-Allow-Origin` com a origem exata e `Vary: Origin`, inclusive em erros para origem válida. Sem wildcard, Access-Control-Allow-Credentials ou cabeçalhos customizados necessários. Eventual preflight apenas verifica GET para essa origem, sem consumir ou assinar.
+- Rejeitar parâmetros extras ou duplicados com 400. Ticket ausente, malformado, desconhecido, vencido, já usado ou revogado dá o mesmo 401 INVALID_SESSION. Remover atomicamente a entrada antes de revalidar. Um único vencedor inclusive em requisições simultâneas. Falha posterior também queima o ticket.
+- Revalidar no banco conta e unidade ativas, vínculo, papel, auth_version, ausência de troca obrigatória e canais atuais. Conferir relógio do servidor contra ambos os vencimentos após esperas. Divergência dá 401 antes de montar a resposta SSE. Falha de banco dá 503. O prazo do ticket vale só até a admissão.
+- Sucesso **200** com `Content-Type: text/event-stream`, `Cache-Control: private, no-store` e `X-Accel-Buffering: no`. UTF-8, cada quadro termina em linha em branco, flush imediato. Enviar `event: heartbeat` com `data: {}` ao abrir e a cada 15 s, observável pelo JS. Sinais de negócio usam `event: change` e uma linha data com JSON. Sem histórico, campo SSE id, cursor ou retomada por Last-Event-ID. Após iniciar a resposta, encerrar em falha sem anexar JSON de erro.
+- Nunca registrar query string, URL completa do stream, ticket, resumo, cookie ou token. Usar somente caminho, status, duração e motivo categórico em aplicação, servidor HTTP, proxy, APM e evidências de teste. Suprimir captura de corpos de emissão, exceções com URL, traces e HAR sensíveis. Erros nunca ecoam entrada. Bloquear piloto se a borda não puder ocultar a query.
+
+## Publicação e autorização
+
+Publicar eventos internos imutáveis dentro da transação de negócio após mudança efetiva. Usar `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` sem fallback fora de transação. Nenhum aviso em leitura, recusa, rollback ou replay idempotente. O listener seleciona destinatários locais e enfileira sem bloquear em rede, acessar entidades lazy ou consultar o banco por destinatário. Isolar falhas por conexão e conter exceções de entrega para preservar a resposta e o resultado idempotente já confirmados.
+
+**Canais derivados no servidor.** S = salão, K = preparo, C = caixa. Primeiro restringir por tenantId interno do comando, depois pela interseção com os canais do ticket. Nunca aceitar tenant, perfil, filtro ou canais na assinatura.
+
+| Perfil | S | K | C |
+| --- | --- | --- | --- |
+| OWNER e MANAGER | sim | sim | sim |
+| WAITER | sim | — | — |
+| KITCHEN | — | sim | — |
+| CASHIER | — | — | sim |
+| ADMIN | — | — | — |
+
+Uma entrega por conexão e eventId mesmo com vários canais. OWNER e MANAGER recebem a união por perfil porque o POST é vazio. Em /cozinha processar apenas sinais K e consultar só a fila mesmo para gestores. Nenhum sinal leva valores financeiros. A exclusão de **tipos** financeiros para o perfil KITCHEN ocorre no servidor.
+
+Cada change contém exatamente `eventId` (UUID novo por sinal), `type`, `occurredAt` (instante UTC ISO 8601 da mudança) e os campos abaixo. IDs de recursos são UUIDs. Não enviar tenantId, ator, cliente, rótulo, observações, preços, totais, método, paymentId, motivo ou situação financeira. Usar DTOs de saída com lista fechada.
+
+| type | Canais | Campos adicionais | Leituras afetadas |
+| --- | --- | --- | --- |
+| ORDER_OPENED | S, C | orderId | Mapa, balcões e ativos |
+| ORDER_BATCH_SENT | S, K, C | orderId, batchId, items | Consumo, listas de comandas e fila |
+| ITEM_STARTED | S, K, C | orderId, itemId, destination | Consumo e fila |
+| ITEM_READY | S, K, C | orderId, itemId, destination | Consumo, fila e Prontos |
+| ITEM_DELIVERED | S, C | orderId, itemId, destination | Consumo e Prontos |
+| BILL_REQUESTED, ORDER_REOPENED | S, C | orderId | Mapa, listas e consumo |
+| EMPTY_ORDER_CANCELLED | S, C | orderId | Mapa, listas e consumo |
+| PAYMENT_CONFIRMED | C | orderId | Ativos e consumo |
+| ORDER_CLOSED | S, C | orderId | Mapa, listas e consumo |
+| TABLE_CREATED, TABLE_ACTIVATED, TABLE_DEACTIVATED, TABLE_UPDATED | S | tableId | Mapa quando mudar a projeção de mesas ativas |
+| TABLE_LABEL_CHANGED | S, C | tableId | Mapa se ativa, listas, consumo e Prontos |
+| QUEUE_LABEL_CHANGED | K | Nenhum | Reler identificação na fila de preparo |
+
+items traz apenas pares itemId e destination (KITCHEN ou BAR do snapshot), 1–50 por lote, uma referência por linha independentemente da quantidade. O evento de transporte ORDER_BATCH_SENT corresponde à auditoria BATCH_SENT sem alterar seu nome. Quitação sempre produz PAYMENT_CONFIRMED e ORDER_CLOSED distintos no mesmo commit, inclusive com exceção, sem BILL_REQUESTED implícito. Nunca remover produção ou prontos por pagamento.
+
+Para renomeação emitir TABLE_LABEL_CHANGED em vez de TABLE_UPDATED mesmo se também mudar capacidade. Emitir também QUEUE_LABEL_CHANGED com eventId próprio, sem referência à mesa, somente se houver item local PENDING ou IN_PROGRESS associado, verificado em uma consulta de existência na transação. Um lote concorrente também invalida a fila. Uma mesa livre ou inativa pode identificar produção antiga após fechamento excepcional. Por isso o sinal para K invalida apenas identificação na fila, sem transmitir ocupação, status ou dados de gestão. Como os cartões não trazem tableId, reler a página sem tentar correlacionar pelo rótulo. Ativação e desativação isoladas ficam fora de K.
+
+## Admissão, revogação e recursos
+
+**Corrida entre abertura e revogação.** Na emissão e no consumo usar transação curta na ordem do CD-004, tenant FOR SHARE e depois conta FOR SHARE, relendo a identidade estabilizada. Publicar o ticket no registro ou reservar conexão em estado pendente antes de liberar esses locks. Compensar em rollback. Nenhum byte ou envio à conexão pendente. Depois do commit da admissão, ativar somente se a mesma entrada ainda estiver presente, válida e não revogada. Se removida antes da ativação, responder 401. Não reinserir em callback tardio. Se a revogação vencer os locks, a releitura já recusa. Se perder, encontra inclusive as reservas pendentes. Não manter transação durante o stream nem entrar no banco segurando o registro local.
+
+**Revogação síncrona após commit**, prioritária e independente da fila de entrega. No logout, troca/redefinição de senha, alteração efetiva de papel ou e-mail ou desativação da conta, invalidar tickets e todas as conexões da conta com versão anterior à recém-gravada. Não atingir login novo por callback atrasado. Na desativação de unidade invalidar todas as sessões anteriores da loja, inclusive pendentes. Capturar sob lock exclusivo da unidade a geração local de conexões a invalidar (marco monotônico de registros já admitidos), aplicar o corte só após commit. Reativação não revive credenciais e o corte não atinge novas admissões. Rollback preserva as conexões.
+
+Ao atingir jwtExpiresAt executar encerramento agendado individual, sem esperar heartbeat ou timeout. Conferir também antes de cada envio. Marcar inativa, remover dos índices, descartar fila e iniciar fechamento imediatamente. Nenhum novo envio após o corte. Bytes já entregues ao transporte não podem ser recolhidos. Não depender da leitura de um último evento pelo navegador.
+
+**Valores iniciais propostos para validação**, configuráveis e finitos.
+
+| Recurso | Limite e reação |
+| --- | --- |
+| Tickets vivos | 8 por conta, 256 por unidade, 4096 no processo. Limpeza a cada 5 s e verificação no acesso |
+| Conexões, incluindo reservas | 4 por conta, 128 por unidade, 1024 globais. Conferir e reservar atomicamente. Excesso de tickets ou conexões dá 429 EVENT_LIMIT_REACHED antes da admissão, Retry-After de 5 s quando observável |
+| Saída | Até 32 quadros de até 8 KiB por conexão, um escritor serial por conexão, até 32 escritas simultâneas no processo, no máximo uma tarefa por conexão. Fila cheia, rejeição ou escrita bloqueada por 5 s encerra o cliente afetado |
+| Duração | Timeout assíncrono de até 30 min ou expiração do JWT, o que vier antes. Rotação normal usa novo ticket. Cancelar tarefas e liberar referências em toda saída |
+
+Limitar também escrita no transporte e testar socket que não lê. Um temporizador que apenas chama complete enquanto send está bloqueado não prova liberação. Desregistrar sem esperar pelo escritor, limitar recursos em encerramento até liberação real e tratar callbacks de erro, timeout, conclusão e desconexão de modo idempotente pelo ID único da conexão. Não decrementar contadores duas vezes nem remover a sucessora.
+
+Índices locais por ticket, unidade e conta permitem consumo O(1) médio, distribuição O(conexões da loja) e revogação proporcional às entradas afetadas. Varredura O(tickets vivos e vencidos ainda registrados), sem reter chaves vazias. O teto bruto das filas é 256 MiB sem contar objetos, buffers e sockets. Medir heap e ajustar limites ao contêiner antes do piloto. Não há polling de publicação, leitura por heartbeat ou lock exclusivo de loja para distribuir.
+
+## Cliente e reconciliação
+
+Evoluir `src/operations/live.tsx` e `workstation.tsx`. Separar o estado da conexão compartilhada da validade de cada leitura em useView. O intervalo de 5 s do CD-004 e do Design System passa a ser contingência para visões operacionais visíveis. Catálogo e revalidação do carrinho mantêm os gatilhos próprios. Não incrementar o epoch global de toda a estação a cada sinal.
+
+| Estado | Comportamento |
+| --- | --- |
+| Conectando | Iniciar REST e emissão em paralelo ao montar. Renderizar assim que houver dados. Manter contingência enquanto aguarda, com prazo de 10 s por tentativa de emissão ou abertura |
+| Conectado | Em open invalidar todas as visões operacionais ativas, inclusive se a primeira leitura estiver em voo. Suspender o intervalo de 5 s. Exigir heartbeat inicial em até 10 s e depois no máximo 35 s de silêncio entre heartbeats |
+| Reconectando | Em error, prazo excedido ou quadro inválido chamar close imediatamente, neutralizar callbacks antigos e descartar ticket. Reconciliar via REST imediatamente e a cada 5 s visível. Uma tentativa de cada vez, sempre com novo ticket após 1, 2, 4, 8, 16 e depois 30 s, com variação aleatória de até 20% e teto de 30 s. Respeitar Retry-After observável. Reiniciar a progressão após heartbeat e reconciliação válidos |
+| Desconectado | Sem rede ou após três falhas consecutivas, manter contingência e tentativas limitadas em frequência. Ao recuperar rede antecipar uma tentativa se não houver outra em curso |
+| Acesso interrompido | Em 401 ou 403 observável na emissão ou leitura da estação, fechar canal, cancelar imediatamente timers, tentativas e leituras, ignorar respostas tardias e bloquear ações. Orientar login, troca obrigatória ou acesso negado conforme código. Retomar apenas em contexto autorizado novo |
+
+O [evento de erro de EventSource](https://developer.mozilla.org/en-US/docs/Web/API/EventSource/error_event) é genérico. Não inferir HTTP 401/403 de onerror nem tentar inspecionar a mesma URL com fetch. A leitura imediata pelo BFF distingue sessão revogada de perda do stream. Ticket expirado com sessão ainda válida permite nova emissão. Um 403 contextual de comando, como exceção negada no caixa, conserva o tratamento do CD-004.
+
+- Ao ocultar a aba, pausar consultas e reconexões, fechar o canal e invalidar a geração. Ao voltar à visibilidade, reconciliar imediatamente e abrir com novo ticket. Em desmontagem, pagehide ou troca de identidade, abortar leituras e emissão, fechar a instância e remover listeners, timers e áudio. Revalidar sessão ao voltar pelo histórico. Não duplicar conexões em remontagem.
+- Para cada visão, agregar invalidações por até 150 ms desde a primeira. Manter uma leitura em voo e uma indicação de nova leitura pendente. Se open ou change chegar durante a consulta, inclusive entre páginas, repetir ao terminar. Não declarar o resultado intermediário atualizado. Descartar respostas de filtro, página, seleção, identidade, geração ou comando ultrapassados. Nunca regredir revisões conhecidas da mesma comanda ou item. Mudança de produção incrementa apenas o item. Não ordenar comandos por occurredAt.
+- Atualizar detalhe só para o orderId selecionado ou mudança de identificação relevante. Consultar apenas visões montadas, carregar as demais ao abri-las. Corrigir página vazia após remoção. Em listas completas de ativos preservar páginas de 100, descartar ciclo parcial com falha, detectar IDs repetidos ou totais inconsistentes e reagendar leitura. Paginação não oferece snapshot entre páginas. Não fazer GET por cartão.
+- Falha REST preserva últimos dados sinalizados como desatualizados, desabilita confirmação insegura e oferece nova tentativa. Repetir apenas a leitura pendente com espera progressiva limitada a 30 s mesmo com SSE saudável. Encerrar ao recuperar. Atualização manual, retorno à aba e sucesso de comando continuam válidos sem evento. Heartbeat nunca dispara REST nem altera horário dos dados.
+- Uma queda entre commit e entrega pode perder avisos. Reconexão, retorno e atualização manual recuperam o estado atual. Sem replay nem garantia de ouvir cada alerta. Em falha de distribuição detectada, encerrar streams afetados para forçar reconciliação.
+
+### Interface das estações
+
+**Comum.** Manter um único SyncStatus na topbar, estado textual acessível, “Atualizar” e horário da leitura válida mais antiga das visões operacionais carregadas. Distinguir erro de leitura da saúde do canal. Anunciar somente mudanças relevantes, sem repetir a lista ou cada tentativa. Reutilizar Button, Badge, Card, Modal, Toast e tokens locais. Contraste de texto comum ≥ 4,5:1, controles ≥ 44 × 44 px, foco visível e teclado. Preservar nó focado por ID estável. Se removido, oferecer próximo controle lógico sem deslocar edição em outro painel.
+
+**Cozinha.** Tema escuro de alto contraste, produto de 28 px, ação de preparo de pelo menos 60 px. Na topbar, botão alternável com aria-pressed, “Ativar som” e “Som ativo”. Iniciar desligado. Criar ou retomar AudioContext só por gesto explícito, sinalizar falha ou suspensão sem prometer som ativo. Sintetizar pulso curto com oscilador e ganho da Web Audio API, sem arquivo externo. Permitir desligar e liberar recursos.
+
+Para ORDER_BATCH_SENT inédito na aba visível, filtrar items pelo destino atual (Todos, Cozinha ou Bar). Um toque por lote compatível com som ativo, inclusive se os novos cartões estiverem em outra página. Indicar quantidade nova em região de status discreta. Marcar por itemId os cartões correspondentes ainda na fila com borda e texto “Novo” por 10 s da chegada, sem flash, salto de página ou foco. Respeitar redução de movimento. Guardar até 512 eventIds recentes por estação por até 2 min, descartar marcações vencidas e limpar destaques ao mudar filtro. Nunca tocar por carga inicial, paginação, troca de filtro, heartbeat, reconciliação, avanço, duplicata recente ou recuperação por polling. O filtro também restringe a consulta /kitchen/items. Não esconder item pago ainda em preparo.
+
+**Salão.** Atualizar /orders/tables, balcões, consumo aberto e /orders/ready-items. Usar totalElements no badge “Prontos” da barra inferior mesmo em outra aba do salão. Manter grade em duas, três ou quatro colunas conforme Design System. Preservar busca, seleção, rolagem, cursor, observação, sheet aberto, linhas, preços vistos e intenção congelada por conta, unidade e comanda. Se revisão ou estado inviabilizar envio, informar e exigir revisão sem descartar o rascunho, migrá-lo para nova ocupação ou reenviar.
+
+**Caixa.** Reconciliar /orders e /orders/{orderId} preservando busca e seleção por UUID. Durante confirmação, invalidar imediatamente a leitura afetada e bloquear enquanto pendente. Comparar com o snapshot congelado, inclusive revisão dos itens, pendências, estado e valor. Manter outdated se mudou, ficou indisponível ou saiu dos ativos. Exigir retorno e nova confirmação em mudança efetiva. Não substituir silenciosamente valor, método ou motivo. Manter “Verificar pagamento” se resultado incerto, inclusive após ORDER_CLOSED.
+
+## Ambiente e checklist antes do piloto
+
+Hoje o Compose publica 8180 interno e não injeta APP_ORIGIN na API. Na implementação, definir a origem **antes** de subir o Compose, inclusive em iniciar.ps1 -SomenteBackend, e passá-la igualmente a Spring e Next. Manter bind local 127.0.0.1, healthcheck e segredos atuais. No iniciar.ps1 padrão usar http://localhost:3100 e API_URL em http://127.0.0.1 na CD_API_PORT ou 8180. No testar-e2e.ps1 alinhar com playwright.config.ts, APP_ORIGIN em http://localhost na CD_WEB_PORT efêmera (3100 em desenvolvimento), API_URL na CD_API_PORT sorteada. Isolar PUBLIC_API_URL herdada e restaurar ambiente ao fim. Mesmo build deve funcionar em duas execuções com portas diferentes.
+
+- [ ] Vercel e Railway com APP_ORIGIN exata do frontend HTTPS. Vercel com API_URL servidor e PUBLIC_API_URL pública HTTPS do Railway. Confirmar em rede apenas o stream direto, sem redirect, origem de preview não autorizada e política connect-src compatível se presente.
+- [ ] Uma réplica efetiva inclusive na troca de versão. Testar perda de memória no reinício. Sem afinidade presumida entre instâncias. Conferir limites do contêiner e duração real de conexões.
+- [ ] Observar no navegador os headers, primeiro heartbeat e três seguintes espaçados, sem buffering em lote. Confirmar change antes do próximo heartbeat e recusa de origem adversa. Verificar ausência de query e segredos em todos os registros com evidência sanitizada.
+- [ ] Interromper apenas SSE, confirmar polling, novo ticket, reconciliação e silêncio do polling após retorno. Exercitar logout remoto e expiração. Registrar tempos, versão, ambiente e resultado antes de liberar piloto.
+
+## Critérios de aceite da implementação
+
+Usar PostgreSQL 17 via Testcontainers, Flyway V1–V4 e Hibernate validate. Testar streaming em servidor HTTP real, com relógio controlado para prazos e barreiras para corridas. Observar banco em conexão independente, quadros e contadores sem armazenar URLs sensíveis.
+
+| ID | Prova objetiva |
+| --- | --- |
+| 01 | Parametrizar os seis perfis e troca obrigatória no BFF e Spring. Verificar 201, 400, 401, 403, 405, 429, 503, origem, cookie, ausência de corpo/query, contrato fechado, no-store e configuração inválida. Nenhum JWT no JS |
+| 02 | Disputar o mesmo ticket em dois GET simultâneos, exatamente um 200 e um 401. Testar limite exato de 30 s, JWT mais curto, duplicação, replay, reinício, vínculo, papel e versão obsoletos. Conferir CORS em sucesso e erro, origem recusada sem consumo, ausência de stream em recusa e sanitização |
+| 03 | Exercitar cada linha do catálogo em duas unidades e todos os perfis. Verificar tipos, campos exatos e cardinalidade, inclusive lote misto de 50 linhas, gestor sem duplicação, renomeação, balcão pago e mesa reutilizada. Zero eventos de outra loja ou financeiros para KITCHEN. Usar sinal permitido subsequente como barreira de observação |
+| 04 | Segurar commit, provar ausência de envio antecipado e visibilidade após commit. Forçar rollback de auditoria e idempotência, repetir comando e simular falha de escrita SSE. Sem aviso em rollback ou replay, uma cobrança e resposta original preservada |
+| 05 | Disputar emissão e admissão com cada revogação nas duas ordens, inclusive intervalo entre reserva e ativação. Conferir fechamento iniciado no callback após commit, antes de heartbeat, sem envio posterior. Testar rollback, login novo, reativação, expiração individual e outra loja intacta |
+| 06 | Saturar cada cota, bloquear consumidor real, desconectar durante envio, simular timeout e callbacks duplicados. Verificar limpeza de vencidos, contadores e tarefas voltando à base, sem impedir cliente rápido ou comando. Medir heap, fila, escritores ocupados e tempo de fechamento |
+| 07 | Vitest com relógio controlado e EventSource instrumentado. Provar close antes de nova emissão, uma tentativa por vez, progressão, silêncio de heartbeat, aba oculta, retorno, parada em 401/403 e desmontagem. Injetar rajada dentro de 150 ms e sinal durante leitura. Uma consulta agregada e uma repetição pendente por visão, sem resposta antiga aplicada |
+| 08 | Playwright com **três contextos simultâneos** WAITER, KITCHEN e CASHIER na mesma loja. Com canais saudáveis e sem ação manual, abrir mesa 01, enviar dois cafés de R$ 6 e um sanduíche de R$ 18, observar lote e R$ 30, iniciar, aprontar, conferir badge, entregar, solicitar conta, pagar e verificar liberação. Em rede local estável cada mudança aparece em até 3 s do sucesso. Em 15 s ociosos sem falha, zero GET periódicos das projeções |
+| 09 | Nos mesmos contextos cortar somente o canal da cozinha mantendo REST. Observar pelo menos dois ciclos de 5 s e pedido novo em até um ciclo mais latência REST. Restaurar, comprovar ticket distinto, releitura pós-open e fim do intervalo. Derrubar API, recuperar e conferir balcão quitado ainda na fila, sem toque retroativo |
+| 10 | Com stream ativo e outro contexto autorizado, desativar a conta do KDS. Observar fechamento em até 2 s em rede local, negativa no BFF e nenhuma nova tentativa ou polling por 35 s após negativa. Repetir para unidade com ADMIN, comprovando isolamento de outra loja e recusa do ticket pendente |
+| 11 | Em 360, 820 e 1280 px testar teclado, Escape, foco, contraste, textos extensos e topbar única. Conferir áudio real após gesto e contagem de pulsos por filtro, som bloqueado, duplicatas e destaque textual. Alterar consumo remoto com sacola em edição e modal de pagamento aberto. Preservar rascunho e impedir confirmação obsoleta |
+| 12 | Comparar 1 e 100 registros por página, 1 e 50 linhas por lote e múltiplas abas. Registrar consultas, planos EXPLAIN ANALYZE, latências e espera de locks. Preservar orçamento do CD-004 sem N+1. Medir custo de reler todas as páginas de ativos e tráfego em contingência. Executar regressões CD-001–004, Maven Wrapper, lint, tipos, Vitest, builds, Playwright e CI |
+
+## Limites e questões em aberto
+
+Réplica única online. Sem migration Flyway, outbox, worker de publicação, Redis, Kafka, WebSocket, operação totalmente offline ou persistência de eventos. Sem pizzas, tamanhos, sabores, bordas ou adicionais (CD-006), turnos, taxa, parciais, troco, impressão ou recebimento pelo garçom (CD-007), transferência ou cancelamento de item enviado (CD-008), relatórios (CD-009), desconto manual, cortesia, integração fiscal, TEF ou drivers.
+
+Ficam para validação o dimensionamento por loja e memória disponível, os tempos de transporte na infraestrutura real e a suficiência de alertas apenas para chegadas observadas ao vivo. Os números propostos são referências para ensaio, sem promessa de SLA de produção. Aumentar réplicas exige rever consumo único, distribuição e revogação antes de escalar.
+
+---
+
+## Arquivo original — AGENTS.md
+
+# Comanda Digital
+
+Sistema web para atendimento em restaurantes. Cada unidade é um tenant. Para decisões vigentes, consulte [arquitetura](docs/ARCHITECTURE.md), [domínio](docs/DOMAIN_AND_RULES.md) e [roadmap](docs/SLICES.md).
+
+## Revisão externa
+
+- Em cada entrega para revisão de arquitetura, especificação, implementação ou análise técnica, gerar um Markdown consolidado em `docs/reviews/` e fornecer o link direto no chat. Usar nome descritivo com o slice ou tema e distinguir novas versões.
+- Abrir o arquivo com um prompt em pt-BR pronto para a outra IA. Indicar objetivo, escopo, decisões fechadas, questões em aberto e formato da resposta. Solicitar achados por gravidade, evidências, impacto, recomendações e parecer.
+- Separar o prompt do material com uma linha horizontal. Preservar o texto original dos documentos incluídos e verificar a integridade. Não incluir outros pacotes de revisão na consolidação. Os arquivos em `docs/reviews/` representam o material da data da entrega.
+
+## Limites de trabalho
+
+- Implementação autorizada apenas para a [especificação CD-004](docs/slices/CD-004.md). Não criar ADRs ou specs futuras nesta etapa.
+- Ao implementar, trabalhar no slice autorizado, incluindo testes e atualização dos documentos afetados. Registrar decisões em aberto sem transformá-las em requisitos.
+- V1 em réplica única, online. Fora do escopo estão outbox, worker de publicação, Kafka, operação totalmente offline, desconto manual, cortesia, integração fiscal, TEF e drivers de impressão.
+
+## Padrões
+
+- Seguir o [Design System](docs/DESIGN_SYSTEM.md) nas telas novas e nas alterações de interface. Reutilizar os tokens e componentes de `comanda-digital-frontend/src/components/ui/`.
+- Java 21, Spring Boot 4, Maven Wrapper, Spring Security, JPA, Flyway e PostgreSQL 17 em `comanda-digital-backend`. Next.js 16 App Router, TypeScript, Tailwind CSS 4 e npm em `comanda-digital-frontend`.
+- Reaproveitar do `english-teacher-hub` o padrão de `iniciar.ps1`, Compose com healthcheck, Dockerfile multi-stage sem root, CI, BFF com cookie HttpOnly e validação de origem, DTOs record validados, erros centralizados, diálogo acessível, confirmação e toast. Adaptar portas, segredos, identidade e permissões ao novo projeto.
+- Código, identificadores, tabelas, colunas, enums e API em inglês. UI, mensagens de erro ao usuário, documentação e rotas de navegador em pt-BR. Exemplo de separação entre `/salao` e `/api/orders`.
+- Organizar por módulo de negócio. Manter CRUD simples. Isolar precificação, transições, concorrência e liquidação. Justificar abstrações pelo problema que resolvem.
+- Migrations futuras incrementais e imutáveis, Hibernate em `validate`. Validar tenant e permissão no servidor. Nunca registrar credenciais, tokens ou tickets. Não versionar arquivos de ambiente reais.
+
+## Verificação
+
+- Testar cálculos e transições com testes unitários. Usar PostgreSQL real via Testcontainers para isolamento, constraints, concorrência e idempotência. Cobrir acessos negados e tentativas entre lojas.
+- Usar Vitest para componentes e Playwright para jornadas por perfil. Conferir foco, teclado e uso móvel. Executar build e testes pertinentes e informar falhas ou verificações pendentes.
+- Revisar planos de consulta, volume de dados, N+1 e duração dos locks. Preservar snapshots, histórico e autoria em cada alteração.
+
+---
+
+## Arquivo original — docs/DESIGN_SYSTEM.md
+
+# Design System da Comanda Digital
+
+Base visual do [CD-004](slices/CD-004.md). O contexto determina o layout. A equipe identifica mesa, pedido, valor e próxima ação com o mínimo de navegação. A autorização continua no servidor.
+
+## Identidade e contraste
+
+Plus Jakarta Sans variável via `next/font/google` em `src/app/layout.tsx`. O build baixa a fonte para hospedá-la no próprio aplicativo. Usar algarismos tabulares, reais formatados em pt-BR e o identificador da mesa exatamente como cadastrado. O número da comanda deve acompanhar o atendimento, inclusive depois da quitação.
+
+Os tokens CSS estão em `src/app/style.css`. Usar as variáveis diretamente ou com utilitários Tailwind 4. O arquivo `shell.css` organiza administração e gestão. `operations/operations.css` define o comportamento das estações e o tema local da cozinha.
+
+| Uso | Tokens | Cores |
+| --- | --- | --- |
+| Fundo, superfície e borda | `--canvas`, `--surface`, `--border` | #F8FAFC, #FFFFFF, #E2E8F0 |
+| Texto principal, apoio e ícones | `--ink`, `--secondary`, `--muted` | #0F172A, #475569, #64748B |
+| Ação, hover e seleção | `--primary`, `--hover`, `--tint` | #DC2626, #B91C1C, #FEF2F2 |
+| Livre, ativo, pronto e entregue | `--success`, `--success-bg` | #065F46, #D1FAE5 |
+| Fechando, em preparo e pendências | `--warning`, `--warning-bg` | #92400E, #FEF3C7 |
+| Ocupada e aberta | `--info`, `--info-bg` | #3730A3, #E0E7FF |
+| Cozinha | Fundo, cartão, borda, texto e bloco de observação | #09090B, #18181B, #27272A, #FFFFFF, #FDE68A |
+
+O vermelho da ação com branco tem contraste de aproximadamente 4,83:1. Para textos comuns manter pelo menos 4,5:1. Usar texto de apoio mais escuro em fundos cinza. Combinar cor e rótulo para indicar estado. Erros usam vermelho escuro sobre fundo claro. Situações inativas usam cinza. Ícones Lucide de 20 px acompanham o texto ou recebem nome acessível no controle.
+
+## Geometria e navegação
+
+- Usar 4 a 8 px entre elementos associados, 12 a 16 px entre controles e cartões, 20 a 28 px entre grupos. Reservar pelo menos 44 × 44 px por ação. Usar títulos de 26 a 32 px nas páginas de gestão, 18 a 20 px nos painéis e corpo de 14 a 16 px. Inputs com 16 px. Raios de 10 a 16 px, com sombras leves nas superfícies.
+- Autenticação centralizada em até 440 px. A marca combina a panela e o nome do produto. A ação de revelar senha preserva o foco e muda de nome ao alternar.
+- Gestão, administração e caixa usam `Shell` em `src/components/shell.tsx`. A partir de 1024 px, reservar 256 px para a barra lateral. Abaixo disso, usar o menu em diálogo lateral. Limitar links ao perfil. `Shortcuts` separa cadastros de operação. Tabelas viram cartões até 800 px e mantêm identificação e ações por registro.
+- No salão, manter cabeçalho e navegação fora da área rolável. Duas colunas de mesas em 360 px, três em tablet e quatro em tela larga. A partir de 1024 px, dividir a tela quando houver comanda selecionada. Em telas menores, usar Voltar para retornar à lista. Permitir rolagem horizontal apenas dentro das faixas de filtros e categorias.
+- Na comanda aberta, iniciar no cardápio. Manter busca, categorias e sacola ao alcance durante a rolagem. O ajuste rápido altera a primeira linha do produto. A ação + obs cria outra linha, editável na sacola. Na aba Comanda, mostrar o consumo confirmado e as ações compatíveis com o estado.
+- Caixa com painéis roláveis independentes a partir de 768 px. Exigir escolha de pagamento por rádio e confirmação do valor exato. Mostrar exceção apenas ao gestor autorizado quando aplicável.
+- Cozinha em tela escura, com identificação, destino, tempo, observações e estágio. Usar produto de 28 px e botão de pelo menos 60 px. Manter dados financeiros fora do KDS.
+
+## Componentes de interface
+
+| Componente em `src/components/ui/` | Aplicação |
+| --- | --- |
+| `Brand` | Marca do login e da barra lateral |
+| `Button` | Ação primária. O padrão é `type="button"`. Declarar `type="submit"` nos formulários |
+| `Badge` | Estado semântico por `state` com rótulo em português |
+| `Card` | Artigo com borda, raio e sombra. Se toda a área for interativa, aplicar a classe `card` a um botão ou link |
+| `Modal` | Diálogo nativo rotulado. Usar `variant="sheet"` para a sacola e `variant="drawer"` para navegação. Montar ao abrir, desmontar ao dispensar e manter o acionador disponível |
+| `Input` e `Select` | Controles nativos com atributos HTML e estilos compartilhados. Associar rótulo e erro ao campo e focar o primeiro inválido |
+| `Toast` | Sucesso com `role="status"` após resposta definitiva. O chamador controla a duração |
+| `EmptyState` | Ausência de registros ou instrução de seleção |
+| `SyncStatus` | Um indicador por estação com horário, estado textual acessível e atualização manual |
+
+## Dados e verificação
+
+As projeções operacionais consultam a API a cada cinco segundos em aba visível. Usar uma leitura em voo por visão, descartar respostas antigas e preservar foco e edição. O horário agregado usa a leitura válida mais antiga entre as visões operacionais carregadas. Erros locais oferecem nova tentativa. Reservar foco automático para erros de comando e pendências. Nunca anunciar toda a lista a cada ciclo.
+
+O catálogo carrega produtos e categorias em páginas de 100 ao abrir e atualizar. Agrupar por categoria em memória custa O(P + C) para P produtos e C categorias. A busca local evita uma requisição por tecla. A sacola revalida até 50 IDs distintos em uma consulta. O caixa carrega todas as páginas de ativos para buscar localmente. Esse custo cresce com o volume ativo a cada ciclo e a paginação pode mudar entre leituras. Medir o volume antes de ampliar o uso.
+
+Conferir em 360, 820 e 1280 px com textos extensos, teclado, Escape e retorno de foco. Exercitar rede interrompida, reconfirmação de preço, mudança de revisão e retomada após recarga. Preservar o bloqueio de confirmação desatualizada. Executar lint, tipos, Vitest, build e a jornada Playwright do repositório.
+
+---
+
+## Arquivo original — docs/ARCHITECTURE.md
+
+# Arquitetura
+
+Monólito modular em uma réplica. PostgreSQL é a fonte de verdade. Transações locais mantêm as invariantes de [domínio](DOMAIN_AND_RULES.md) sem coordenação distribuída.
+
+## Limites dos oito módulos
+
+| Módulo | Responsabilidade |
+| --- | --- |
+| `identity` | Conta, credenciais, autenticação e autorização |
+| `tenant` | Administração global de unidades, criação do proprietário com identity, equipe e configurações |
+| `catalog` | Produtos, composições, preços e disponibilidade |
+| `ordering` | Mesas, balcão, comandas, transferências, lotes, snapshots e cancelamentos |
+| `kitchen` | Projeção da fila e comandos de preparo sobre os itens de ordering |
+| `billing` | Taxa, pagamentos, liquidação e turnos de caixa |
+| `reporting` | Projeções, histórico e agregações por período operacional |
+| `audit` | Registro de autoria e decisões na transação de negócio |
+
+`shared` é um pacote técnico mínimo, sem entidades de negócio. Comandos usam serviços do módulo responsável. Evitar escrita direta em repositórios alheios. Por exemplo, billing coordena pagamento e encerramento via ordering na mesma transação. A cozinha consulta os itens originais, sem segunda cópia do pedido.
+
+## Identidade e isolamento
+
+- Banco e schema compartilhados. `user_account.tenant_id` nulo se e somente se o perfil for `ADMIN`. Conta operacional vinculada a uma única unidade. O administrador global gerencia unidades e cria o primeiro OWNER, sem acesso às operações, relatórios ou streams de loja.
+- `tenant_id` obrigatório em dados comerciais. Chave única `(tenant_id, id)` nos pais e FKs compostas nos filhos, por exemplo `(tenant_id, order_id)` de payment para customer_order. Para mesa opcional, validar também a correspondência com `service_type`. Escopar unicidades locais por unidade.
+- Toda leitura, escrita, projeção e assinatura usa o tenant autenticado, inclusive buscas por ID. FKs evitam vínculos cruzados, mas não filtram leituras. Recurso de outra unidade retorna 404. Rotas administrativas identificam explicitamente a unidade administrada.
+- Navegador → BFF Next.js → Spring Security. Cookie JWT HttpOnly, SameSite=Lax, Path=/ e Secure em produção. BFF valida origem exata em mutações, permite apenas rotas e métodos conhecidos, monta o Bearer no servidor e desabilita cache privado compartilhado. Nunca devolver JWT ao JavaScript.
+- Validar assinatura, expiração, identidade, papel, vínculo, conta e unidade ativos e `auth_version` a cada requisição. Incrementar a versão em troca/redefinição de senha, mudança de perfil ou desativação da conta. Desativar unidade invalida também as sessões de sua equipe. Reativação não restaura tokens antigos. Uma leitura indexada por requisição permite revogação sem cache defasado.
+- Negar por padrão. BFF e UI orientam a navegação. Spring aplica RBAC e políticas contextuais em cada comando. O contrato de sessão inicial está em [CD-001](slices/CD-001.md).
+
+## Tempo real em réplica única a partir do CD-005
+
+1. O navegador autenticado solicita `POST /api/events/tickets` ao BFF. O BFF repassa o Bearer para `POST /events/tickets` no Spring. A resposta contém apenas um ticket opaco de uso único e validade curta, sem cache.
+2. O backend mantém em memória ticket, vencimento, conta, tenant, versão e canais permitidos. Consumir atomicamente em `GET /events/stream?ticket=…` diretamente no Railway via `EventSource`. Revalidar autorização. Rejeitar expiração e replay. Usar HTTPS, origem explícita no CORS e ocultar a query nos logs de acesso. O JWT nunca vai na URL.
+3. Registrar `SseEmitter` por unidade e permissão. Remover em erro, conclusão e timeout. Encerrar streams na expiração da sessão, revogação ou desativação. Limpar tickets vencidos. Manter sinal periódico de conexão e limitar filas de clientes lentos.
+4. Publicar eventos internos na transação. `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` envia avisos aos emissores autorizados após confirmação. Rollback não gera aviso. Falha de envio não desfaz a venda. Não há outbox, worker ou polling de publicação no banco.
+5. O KDS carrega a fila via REST ao iniciar, inclusive se o stream demorar. Ao abrir o canal, reconciliar novamente e reaplicar a consulta se chegarem avisos durante a leitura. Usar IDs e revisões para descartar duplicatas e respostas antigas. Salão e caixa também atualizam suas projeções.
+6. Em erro, fechar o EventSource antigo para impedir tentativa automática com ticket consumido. Reconectar automaticamente com espera progressiva, novo ticket e nova reconciliação. Mostrar desconexão e consultar a fila periodicamente por REST durante a contingência. Em sessão inválida, interromper tentativas e pedir login.
+
+Um processo pode cair entre commit e aviso. Reconciliação recupera o estado, sem garantia de replay de cada alerta. Aumentar o número de réplicas exige rever a distribuição de eventos e o consumo único dos tickets.
+
+## Escritas e leituras
+
+No [CD-004](slices/CD-004.md), `proxy.ts` verifica a sessão antes do streaming em gestão, salão, cozinha e caixa. Enquanto o CD-005 não chega, as projeções operacionais usam polling a cada cinco segundos na aba visível. Cada página também valida a sessão no servidor, com uma segunda consulta para não confiar em identidade fornecida pelo navegador. A API aplica a autorização definitiva. O BFF valida o contrato de entrada e preserva o texto JSON até o Jackson decidir duplicatas e tipos numéricos.
+
+Nos cadastros da loja, o lock compartilhado da unidade permite edições independentes e espera pela desativação administrativa. Em seguida, `identity` estabiliza ator e eventual conta alvo por UUID. A revisão de cadastro é distinta de `auth_version`. Produto protege preço e demais campos com uma única revisão pública. A criação atômica pelo catálogo garante a presença da variação. A FK direta e a unicidade impedem órfãos e duplicatas, mas SQL externo poderia criar produto sem variação.
+
+- Índice único parcial por `(tenant_id, table_id)` para TABLE em OPEN ou CLOSING. Abrir sob lock da mesa. Transferir com locks das mesas em ordem de ID, depois da comanda, revalidando origem e destino. Confirmar mudança, histórico e auditoria juntos.
+- Serializar envio, cancelamento e pagamento por comanda, nunca por restaurante. Quando aplicável, adquirir primeiro o turno, depois a comanda e por fim os itens em ordem estável. Fechar turno sob o mesmo lock dos recebimentos. Usar revisão e transição condicional para preparo e edição de cadastro. Conflito de estado retorna 409.
+- Uma `Idempotency-Key` por intenção de envio, transferência, decisão ou pagamento. BFF preserva a chave. Unicidade por tenant, autor, operação e chave. Incluir alvo e conteúdo na impressão digital da requisição. Reservar chave e persistir resultado com a operação na mesma transação. Repetição autorizada idêntica retorna o resultado original, conteúdo diferente retorna 409, rollback permite repetir. Revalidar autorização antes do replay.
+- No CD-004, estabilizar unidade e ator, reservar a intenção, travar a mesa quando aplicável e depois a comanda. O envio dispensa mesa e lê conjuntos de produtos, categorias e variações nessa ordem. O caixa trava itens de mesa por UUID para conferir pendências. No balcão o subtotal é imutável sob a raiz e o caixa não espera pelo preparo. Não há turno nesta demonstração.
+- Buscar preços em lote, montar projeções de mesas e fila sem N+1 e paginar históricos. Indexar por tenant e filtros de estado/data. Agregar pagamentos e itens separadamente antes de combinar totais.
+
+## Execução e deploy
+
+Localmente, `iniciar.ps1` prepara API e PostgreSQL via Docker Compose e inicia Next.js pelo npm. Em produção, frontend e BFF na Vercel, API em contêiner no Railway e PostgreSQL em rede privada. Apenas o stream longo vai diretamente do navegador à API. Validar CORS, expiração, buffering e reconexão no ambiente real antes do piloto. Segredos por ambiente. CI executa testes e builds antes de qualquer publicação.
+
+---
+
+## Arquivo original — docs/DOMAIN_AND_RULES.md
+
+# Domínio e regras do v1
+
+## Limite operacional do CD-004
+
+Na [demonstração](slices/CD-004.md), garçom, gerente e proprietário podem encerrar sem consumo, com motivo auditado e sem pagamentos. Solicitar conta exige consumo. Caixa, gerente e proprietário recebem somente o valor integral, sem turno ou taxa. A preferência de recebimento pelo garçom ainda não libera pagamento. A fila usa consulta periódica e continua disponível após a quitação. As demais regras deste documento descrevem também etapas posteriores do v1.
+
+## Unidade e acesso
+
+Cada `tenant` representa uma unidade com nome de exibição, situação e fuso horário. `tenant_settings` guarda percentual padrão de serviço, `pizza_pricing_rule` (HIGHEST_PRICE), `allowWaiterCloseOrder` (false na API, `allow_waiter_close_order` no banco) e `business_day_start` (05:00).
+
+Contas individuais por funcionário, uma unidade por conta operacional e conta KITCHEN dedicada ao KDS. Registrar o usuário real mesmo quando outro garçom abriu a mesa.
+
+| Perfil | Acesso |
+| --- | --- |
+| ADMIN | `/admin`, resumo de unidades cadastradas e ativas, cadastro, edição, ativação, desativação e OWNER inicial. Sem operação de loja |
+| OWNER | `/gestao`, equipe, configurações sensíveis, cardápio, mesas, cancelamentos, relatórios e operação de caixa |
+| MANAGER | `/gestao`, equipe operacional (WAITER, CASHIER, KITCHEN), cardápio, mesas, cancelamentos, caixa e relatórios |
+| WAITER | `/salao` mobile, qualquer mesa, lançamentos, transferências, solicitação de cancelamento, entrega e pré-conta. Receber e fechar somente com `allowWaiterCloseOrder` habilitado |
+| CASHIER | `/caixa`, comandas ativas, consumo ao vivo, recebimento e conferência de turno |
+| KITCHEN | `/cozinha`, fila, filtros e preparo, sem informações financeiras |
+
+Somente OWNER cria ou edita MANAGER e altera configurações sensíveis, inclusive autorização de recebimento pelo garçom. A restrição vale também para troca de perfil e desativação.
+
+Em [gestão](slices/CD-003.md), MANAGER lê as preferências e consulta apenas os três perfis operacionais. OWNER consulta toda a equipe. Nenhum deles modifica proprietários ou a própria conta pela gestão. Alterar e-mail, perfil ou desativar revoga as sessões do alvo uma vez por comando. Reativar preserva a troca de senha pendente e exige novo login.
+
+## Cardápio e precificação
+
+Mesas e categorias reservam suas identificações na unidade, inclusive inativas. Produtos reservam o nome na categoria. A comparação ignora caixa e distingue 01 de 1. Um produto simples custa de R$ 0,01 a R$ 999.999.999.999,99. Desativar a categoria suspende a disponibilidade dos produtos sem alterar seus cadastros. Criar, mudar o vínculo ou reativar exige categoria ativa.
+
+`category` agrupa `product`. Produto SIMPLE tem uma variação padrão única em `product_variant`. O destino de preparo é KITCHEN ou BAR. Produto PIZZA associa tamanhos, sabores e opções disponíveis.
+
+| Estrutura | Regra |
+| --- | --- |
+| `pizza_size` | Tamanho configurável e `max_flavors` positivo |
+| `pizza_flavor_price` | Um preço por unidade, sabor e tamanho |
+| `addon_option` | Tipo CRUST ou ADDON. Preço fixo para produto convencional |
+| `pizza_option_price` | Um preço por `(tenant_id, option_id, pizza_size_id)` para borda ou adicional de pizza |
+
+Validar vínculos com o produto e unidade. Ausência de preço para o tamanho torna a opção indisponível. Zero explícito indica gratuidade. Não usar preço de outro tamanho como fallback.
+
+De 1 a `max_flavors` sabores distintos em frações iguais, mistura livre entre categorias. Até uma borda e adicionais sobre a pizza inteira. HIGHEST_PRICE usa o maior preço dos sabores no tamanho escolhido. AVERAGE_PRICE usa a média aritmética. Somar borda e adicionais do tamanho uma vez por pizza, fora da média. Exemplo com sabores de R$ 50 e R$ 60, borda de R$ 8 e adicional de R$ 4 resulta em R$ 72 pelo maior ou R$ 67 pela média.
+
+Servidor recalcula no envio. Usar BigDecimal, precisão intermediária e arredondamento único do preço unitário em centavos antes de multiplicar pela quantidade. Mudança de preço durante a montagem exige reconfirmação. Congelar em `order_item`, `order_item_flavor` e `order_item_addon` nomes, tamanho, frações, preços, quantidades, regra, destino, observações, valor unitário e total original no envio confirmado. Editar ou desativar o catálogo preserva consumo e histórico.
+
+## Atendimento e estados
+
+`dining_table` representa a mesa física com identificação única por unidade, capacidade e indicador de atividade. `customer_order` é uma sessão de consumo, com autor, horários, revisão e `service_type` obrigatório.
+
+| Tipo | Identificação | Liquidação |
+| --- | --- | --- |
+| TABLE | `table_id` obrigatório. Uma comanda ativa por mesa por índice único parcial | Bloquear fechamento com produção pendente ou em andamento. Apenas OWNER ou MANAGER pode liberar explicitamente com motivo e auditoria |
+| COUNTER | `table_id` nulo. Exigir identificador/nome do cliente ou senha de retirada | Pode quitar antes do preparo ou da retirada |
+
+- **Mesa**. Estado derivado FREE sem comanda ativa, OCCUPIED com OPEN e CLOSING com CLOSING. Abrir apenas em mesa livre e ativa. Impedir desativação durante consumo. Transferir OPEN para mesa livre da mesma unidade atomicamente, registrar `table_transfer` e atualizar KDS. Preservar origem e histórico.
+- **Comanda**. OPEN → CLOSING ao solicitar conta ou iniciar recebimento, inclusive antecipado. CLOSING → OPEN somente sem pagamentos. Pagamento parcial mantém CLOSING. Quitação leva a CLOSED e libera mesa quando aplicável. OPEN ou CLOSING → CANCELLED apenas sem recebimentos e sem consumo válido, com autoria e motivo. Estados finais impedem novos lançamentos financeiros.
+- **Lote e item**. Cada envio cria `order_batch` com um ou mais `order_item`, quantidade positiva, autor e instante. Progresso do lote deriva dos itens por destino. Produção PENDING → IN_PROGRESS → READY → DELIVERED. Ação em lote respeita as transições individuais. Garçom pode registrar entrega.
+- **Fila**. Selecionar itens pela produção e quantidade válida independentemente do estado financeiro da comanda. COUNTER pago pode estar CLOSED com item IN_PROGRESS. O item continua visível e aceita avanço até READY, quando sai do preparo e pode aguardar retirada até DELIVERED. A mesma independência protege TABLE encerrada por exceção. Exibir identificação do atendimento, destino, tempo, quantidade, composição, observações e alertas visuais/sonoros. Filtros Todos, Cozinha e Bar.
+- **Conexão**. Manter rascunho local separado por conta, unidade e comanda, indicador de conexão e chave estável para reenvio. Apenas confirmação do servidor indica envio ou pagamento. Operação totalmente offline fora do v1.
+
+## Cancelamento por quantidade
+
+O eixo de cancelamento é independente da produção. NONE sem solicitação. Cada `cancellation_request` registra item, quantidade, motivo, autor e hora. REQUESTED → APPROVED ou REJECTED por OWNER/MANAGER com decisão auditada. Preservar todas as solicitações, inclusive após rejeição.
+
+- Serializar por item. Solicitar apenas quantidade ainda válida. Exibir CANCELAMENTO SOLICITADO imediatamente no KDS, identificar a quantidade afetada e pausar seu avanço. Rejeição preserva o estágio de produção. Enquanto pendente, manter cobrança e bloquear liquidação.
+- Aprovação reduz apenas a quantidade válida. Cancelar 1 de 3 refrigerantes a R$ 6 mantém o lançamento original de R$ 18 e deixa 2 unidades e R$ 12 de consumo. Não retirar da fila as unidades restantes. Quantidade válida zero encerra a produção afetada.
+- Permitir solicitação em READY. Em DELIVERED, somente exceção motivada e auditada por OWNER/MANAGER. Se já houver pagamento, exigir tratamento financeiro autorizado antes de reduzir o consumo. O fluxo de correção pós-quitação precisa ser definido antes de liberar essa operação.
+
+## Conta, impressão e recebimentos
+
+Subtotal soma quantidades válidas aos preços congelados. Serviço opcional no fechamento sobre o subtotal, com percentual da loja. Congelar a escolha e o valor no primeiro pagamento. Sem desconto manual ou cortesia. Divisão por N positivo distribui o resto em centavos, sem subcomandas.
+
+Cada `payment` guarda comanda, turno, operador, método, instante, estado, valor recebido, valor aplicado e troco. Permitir parciais e combinação de CASH, PIX, CREDIT_CARD e DEBIT_CARD. Apenas CASH admite troco. Aplicado = recebido menos troco, positivo e limitado ao saldo. Saldo = subtotal + serviço − pagamentos confirmados aplicados. Conferir impedimentos antes de aceitar a parcela final e encerrar na mesma transação. V1 com confirmação manual, sem TEF ou emissão fiscal.
+
+Pré-conta e conferência usam `window.print()` e `@media print` para bobina térmica de 80 mm e A4. Ocultar controles e listar itens, quantidades, sabores, adicionais, subtotal, serviço, pagamentos, troco e saldo. Sem driver nativo.
+
+## Turno e dia operacional
+
+- `cash_register_shift` abre em OPEN com unidade, operador responsável, horário e fundo de troco. Em CD-007, cada novo `payment` exige `shift_id` do turno ativo da mesma unidade, inclusive quando registrado pelo garçom. Guardar o recebedor separadamente do responsável pelo turno.
+- `cash_register_movement` registra suprimento (DEPOSIT) ou sangria (WITHDRAWAL), valor positivo, motivo, autor, horário e auditoria.
+- Na conferência, calcular o esperado por meio. Dinheiro esperado = fundo + recebimentos em dinheiro líquidos de troco + suprimentos − sangrias. Nos demais meios, somar valores confirmados aplicados por método. Não deduzir troco duas vezes.
+- Operador informa o contado. Preservar em `shift_reconciliation` por turno e meio o esperado, contado e diferença (contado − esperado). Positiva indica sobra, negativa indica falta. Gravar conferência e transição OPEN → CLOSED atomicamente. Impedir lançamentos concorrentes após fechamento e edição do resultado.
+- Calcular a data operacional no fuso da unidade. Antes de `business_day_start` usar o dia civil anterior. Às 04:59 de 1º de janeiro, com corte às 05:00, o movimento pertence a 31 de dezembro. Às 05:00 começa 1º de janeiro. Preservar a data atribuída para não reclassificar histórico ao mudar a configuração.
+- Usar essa data em dia, semana, mês e ano. Agrupar turnos pela abertura operacional e movimentos pelo instante próprio. Se um turno cruzar o corte, conferir o turno inteiro e separar movimentos no relatório diário. Distinguir vendas por fechamento de recebimentos por confirmação. Exibir meios, produtos mais vendidos, comandas e cancelamentos.
+
+## Auditoria
+
+`audit_event` registra unidade quando aplicável, ator, papel, instante, ação, alvo, correlação, motivo e alterações relevantes. Histórico somente de acréscimo na mesma transação. Cobrir acessos administrativos sensíveis, alterações de preço, abertura, lançamentos, transferências, solicitação e decisão de cancelamento, exceções, recebimentos, movimentos e fechamento. Nunca apagar item enviado ou pagamento confirmado.
+
+---
+
+## Arquivo original — docs/SLICES.md
+
+# Roadmap de entregas verticais
+
+Cada etapa inclui UI, API, persistência e testes aplicáveis ao fluxo. Detalhar apenas o próximo slice autorizado. Consultar [arquitetura](ARCHITECTURE.md) e [regras](DOMAIN_AND_RULES.md).
+
+| Slice | Resultado verificável |
+| --- | --- |
+| [CD-001](slices/CD-001.md) | Ambiente local e CI. Entrar, trocar senha inicial, acessar área protegida e sair com sessão revogada |
+| [CD-002](slices/CD-002.md) | ADMIN cadastra unidade e OWNER, acompanha resumo e desativa unidade. Duas lojas operam isoladas |
+| [CD-003](slices/CD-003.md) | OWNER configura loja, equipe, mesas e produtos simples. MANAGER administra a equipe operacional com restrições |
+| [**CD-004**](slices/CD-004.md) | **Primeira demonstração ponta a ponta**. Abrir TABLE ou COUNTER, lançar produto simples com snapshot e idempotência, acompanhar KDS por consulta periódica e quitar com um pagamento manual. Demonstrar balcão pago antes do preparo e liberação da mesa após preparo |
+| CD-005 | Eventos após commit, SSE direto por ticket, filtros, alertas, reconexão e contingência em três dispositivos |
+| CD-006 | Montar pizza com tamanhos, sabores, políticas de preço, borda e adicionais por tamanho. Conferir composição no KDS e consumo |
+| CD-007 | Caixa com turno, fundo, sangria, suprimento, conferência imutável, taxa, divisão, pagamentos mistos, troco, permissão do garçom e impressão 80 mm/A4 |
+| CD-008 | Transferir mesa, cancelar quantidades, pausar preparo, aprovar ou rejeitar, auditar exceções e validar bloqueios financeiros |
+| CD-009 | Conferir vendas, recebimentos, turnos, produtos e histórico por período operacional, inclusive após meia-noite |
+| CD-010 | Homologar turno realista com concorrência, isolamento, queda de rede, recuperação, backup/restauração e testes em dispositivos da loja |
+
+## Limite da demonstração
+
+CD-004 usa dados de demonstração e pagamento único sem turno. Não exige abrir caixa, inventar turno ou implementar conferência. CD-007 introduz o vínculo obrigatório ao turno ativo antes do piloto. Recriar os dados descartáveis da demonstração em ambiente de teste para validar o vínculo. Se houver registros a preservar, definir sua transição antes de impor a constraint, sem fabricar históricos.
+
+A emissão de alertas após commit começa em CD-005. A autoria e a auditoria de cada ação entram junto com o respectivo fluxo.
+
+---
+
+## Arquivo original — docs/slices/CD-004.md
+
+# CD-004 — Primeiro atendimento ponta a ponta
+
+**Estado — aprovada com ressalvas incorporadas. Implementação disponível para revisão.** Base de referência em [AGENTS.md](../../AGENTS.md), [arquitetura](../ARCHITECTURE.md), [domínio](../DOMAIN_AND_RULES.md), [roadmap](../SLICES.md) e [CD-003](CD-003.md), concluído com patch e CI verde conforme informado pela equipe.
+
+**Demonstração.** Na mesa 01, um garçom envia dois cafés de R$ 6,00 ao bar e um sanduíche de R$ 18,00 à cozinha. O caixa vê R$ 30,00 e só consegue quitar normalmente quando o último item fica pronto. A mesa fica livre no commit. No balcão, a senha B12 paga antes do preparo. Mesmo com outra comanda aberta, a equipe encontra, prepara e entrega o pedido certo sem ver preços no KDS.
+
+## Entregas e responsabilidades
+
+| Responsável | Entrega e limite |
+| --- | --- |
+| Next.js 16 | Destinos, proteção antes do streaming, BFF explícito, salão, fila de produção e caixa. Manter gestão e administração |
+| `identity` e `tenant` | Reutilizar autenticação, verificação de unidade e estabilização do ator do CD-003. Sem novas permissões configuráveis |
+| `catalog` | Projeção de venda e leitura em lote de produtos simples, categorias e variações padrão sob lock. Fonte do preço vigente |
+| `ordering` | Mesas, balcão, ciclo da comanda, lote, cálculo e congelamento dos itens, entrega, transições condicionais de item e proteção da mesa em gestão |
+| `kitchen` | Consulta projetada dos itens originais, filtros e política de preparo. Solicita a transição a ordering |
+| `billing` | Coordena validação do saldo, confirmação manual, pagamento e fechamento via serviço de ordering na mesma transação |
+| `audit` e infraestrutura técnica | Audit grava os eventos. Compartilhar somente o mecanismo de reserva e replay. Cada comando define sua operação, permissão e resposta pública |
+
+Sem escrita em repositório de outro módulo. Usar serviços concretos e projeções específicas. Não introduzir cópia da fila, motor genérico de estados ou saldo materializado.
+
+## Sessão, navegação e acesso
+
+Aplicar ao login, retorno, recarga e cancelamento da troca opcional. `/inicio` passa a ser apenas redirecionamento pelo perfil autenticado, inclusive a partir de `/`. Nunca redirecionar de volta para `/inicio`. Manter prioridade de `mustChangePassword` para `/alterar-senha`, novo login após troca e fluxo de saída do CD-003.
+
+| Perfil | Destino | Páginas operacionais permitidas |
+| --- | --- | --- |
+| WAITER | /salao | /salao |
+| KITCHEN | /cozinha | /cozinha |
+| CASHIER | /caixa | /caixa |
+| OWNER, MANAGER | /gestao | As três, com links no painel e retorno à gestão |
+| ADMIN | /admin | Nenhuma |
+
+Separar a função de destino da matriz de acesso em `src/session.ts`, `src/access.ts` e `src/proxy.ts`. Ampliar o matcher de gestão às três rotas e descendentes. Consultar `/auth/me` antes do streaming. Sem cookie ou 401, ir ao login. Em indisponibilidade, 503 recuperável sem apagar sessão. Para papel negado, HTTP **403 na resposta inicial**, HTML mínimo “Acesso negado” e link ao destino permitido, sem conteúdo privado. Revalidar no servidor da página e ao retornar pelo histórico. Manter bloqueios de gestão e regras administrativas do CD-003. Ocultar links não substitui autorização.
+
+Para os contratos abaixo, **S** inclui WAITER, **K** inclui KITCHEN e **C** inclui CASHIER. OWNER e MANAGER integram os três grupos e são os únicos em **G**. Grupos combinados significam união. ADMIN recebe 403 em todos os pares operacionais. Qualquer garçom local pode atender uma comanda aberta por outro. O ator é sempre o usuário da ação.
+
+## Persistência em V4
+
+Aplicar `V4__ordering_and_basic_checkout.sql` incremental em PostgreSQL 17, Hibernate em `validate`. Manter V1–V3 e dados existentes. Sem seed ou eventos retroativos. Nas cinco tabelas novas usar `id uuid` PK de servidor, `tenant_id uuid NOT NULL` FK para tenant, UNIQUE `(tenant_id, id)`. Todas as referências locais abaixo usam FK composta iniciada por tenant_id, inclusive autores para user_account. Sem cascata de exclusão. Campos obrigatórios salvo exceções explícitas. Instantes timestamptz do servidor, revisões `version bigint` inicialmente zero com CHECK não negativo, enums textuais com CHECK fechado.
+
+### customer_order
+
+- `service_type` TABLE ou COUNTER. CHECK com ramos explícitos de nulidade. TABLE exige `table_id` FK para dining_table e `customer_label` nulo. COUNTER exige table_id nulo e customer_label não nulo, de 1 a 80 caracteres não vazio após aparar. Nomes e senhas podem se repetir. Para distinguir atendimentos, usar `number` de nove dígitos gerado aleatoriamente pelo servidor, UNIQUE `(tenant_id, number)`, exposto como string. Em colisão local gerar outro número antes de concluir a abertura, com tentativas limitadas e rollback com 503 se esgotadas. Acesso por UUID e tenant, nunca pelo número isolado.
+- `status` OPEN, CLOSING, CLOSED ou CANCELLED, `version`, `opened_by`, `opened_at`. CHECK exige `closed_by` e `closed_at` somente nos dois estados finais, ambos presentes nesses estados, fechamento não anterior à abertura. `cancellation_reason` preenchido somente e obrigatoriamente em CANCELLED. Autor e instante das demais decisões no histórico de auditoria.
+- Índice único parcial `uq_active_table_order` com `UNIQUE (tenant_id, table_id) WHERE service_type = 'TABLE' AND status IN ('OPEN', 'CLOSING')`. Nenhum campo de ocupação em dining_table. Usar label atual da mesa junto ao número da comanda, inclusive após renomeação e reutilização.
+
+### order_batch e order_item
+
+- Lote com `order_id` FK para customer_order, `sent_by`, `sent_at`. Um envio cria um lote e 1–50 linhas atomicamente. Serviço garante ao menos uma linha. Sem status de lote persistido. Derivar progresso por destino.
+- Item com `batch_id` FK para order_batch. Chegar à comanda pelo lote, sem segunda referência divergente. `product_id` FK para product e `product_variant_id` da variação padrão. Para impedir par incoerente inclusive dentro da loja, acrescentar UNIQUE `(tenant_id, product_id, id)` a product_variant e referenciar essa tripla com `(tenant_id, product_id, product_variant_id)`. Custo de um índice adicional em troca da integridade do par.
+- Snapshot imutável com os dois IDs, `product_name_snapshot varchar(150)` preenchido, `unit_price_snapshot numeric(14,2)` na faixa V3, `quantity integer` de 1 a 999, `total_price_snapshot numeric(17,2)` igual ao unitário vezes quantidade por CHECK, `destination_snapshot` KITCHEN ou BAR e `notes varchar(250)` opcional, nulo se omitido. Mesmo produto pode ocupar linhas distintas. Nenhuma releitura do catálogo para exibir, produzir ou cobrar consumo enviado.
+- Parte mutável restrita a `version`, `production_status` e pares opcionais `started_at/started_by`, `ready_at/ready_by`, `delivered_at/delivered_by`. CHECK por estágio exige exatamente os pares já alcançados em ordem cronológica. PENDING começa sem pares, com tempo contado de sent_at. Serviço garante início ≥ envio. Preservar autores anteriores. Sem edição ou exclusão de lançamento. Bloquear no banco alteração dos campos congelados e exclusão de itens, lotes e pagamentos, bem como edição de lotes e pagamentos.
+- Hoje quantidade válida = original. CD-008 poderá derivá-la das decisões por item sem sobrescrever quantidade, total original ou estágio. CD-006 poderá anexar snapshots de composição por item e rever a regra da variação padrão em migration própria. Nenhuma coluna especulativa, JSON de opções ou estado de cancelamento na produção agora.
+
+### payment e idempotency_record
+
+- Payment com `order_id` FK para customer_order, UNIQUE `(tenant_id, order_id)`, `received_by`, `confirmed_at`, `method` CASH, PIX, CREDIT_CARD ou DEBIT_CARD, `status` somente CONFIRMED. Valores numeric(20,2) com CHECK de `received_amount = applied_amount` positivo e finito e `change_amount = 0.00`. Serviço exige igualdade ao subtotal sob lock. Rejeitar lote cujo subtotal acumulado excederia 999999999999999999.99 antes de gravar. Não truncar nem arredondar para caber.
+- Omitir `shift_id` na V4. Somente demonstração com dados descartáveis. CD-007 deverá substituir a unicidade por comanda e as restrições de valor incompatíveis, introduzir FK composta obrigatória ao turno ativo para novos pagamentos e validar em base de teste recriada. Se houver histórico real, decidir sua transição antes de impor obrigatoriedade. Nunca fabricar turno.
+- Idempotency_record com `actor_id`, `operation` (nome estável do comando), `idempotency_key uuid`, UNIQUE `(tenant_id, actor_id, operation, idempotency_key)`, `request_hash` SHA-256 de 32 bytes, `created_at`, `response_status` e `response_body jsonb`. Os dois últimos nulos juntos apenas durante reserva, ou 200/201 com objeto público completo. Serviço impede commit incompleto. Sem expiração automática neste slice.
+
+### Decisões de implementação
+
+- Abertura com `INSERT INTO customer_order (...) VALUES (...) ON CONFLICT (tenant_id, number) DO NOTHING RETURNING ...`. Repetir apenas se não retornar linha. A colisão de mesa exige rollback.
+- Em order_batch e payment usar `BEFORE UPDATE OR DELETE OR TRUNCATE FOR EACH STATEMENT`. Em order_item usar `BEFORE DELETE OR TRUNCATE FOR EACH STATEMENT` e `BEFORE UPDATE FOR EACH ROW` protegendo id, tenant_id, batch_id, product_id, product_variant_id, product_name_snapshot, unit_price_snapshot, quantity, total_price_snapshot, destination_snapshot e notes.
+- Instantes operacionais com `clock_timestamp()`. Fechamento e avanços usam `GREATEST(clock_timestamp(), instante_anterior)`. Nomear as restrições provisórias de pagamento uq_payment_single_order, ck_payment_v4_exact_amount e ck_payment_v4_zero_change.
+
+## Estados e regras
+
+| Origem | Ação e condição | Resultado |
+| --- | --- | --- |
+| Sem comanda | S abre mesa ativa livre ou identifica balcão | OPEN |
+| OPEN | S ou C solicita conta | CLOSING, sem novos lotes. Vazia retorna 409 INVALID_TRANSITION |
+| CLOSING | S ou C reabre sem pagamento | OPEN |
+| OPEN | S envia lote válido | OPEN, revisão incrementada |
+| OPEN ou CLOSING | S encerra vazia com motivo, sem itens nem pagamentos | CANCELLED |
+| OPEN ou CLOSING | C confirma valor integral positivo e passa pelas regras de produção | CLOSED. Se OPEN, iniciar CLOSING e concluir no mesmo comando atômico |
+| CLOSED ou CANCELLED | Qualquer novo comando financeiro, lote ou mudança da comanda | 409, sem alteração |
+
+Uma revisão da comanda por comando efetivo, inclusive quitação direta. Falha mantém estado e revisão anteriores. Ação explícita de solicitar conta nunca cobra. Sem recebimento parcial. Mesa ativa sem comanda ativa é FREE, com OPEN é OCCUPIED e com CLOSING é CLOSING. Fechamento ou cancelamento libera imediatamente. Mesa inativa não aparece no salão.
+
+**Preço.** Consultar em lote todos os IDs distintos, validar SIMPLE, produto e categoria ativos e variação padrão única. Recalcular em BigDecimal exato a partir da variação. Comparar cada `expectedUnitPrice` em centavos. Uma divergência rejeita o lote inteiro com 409 PRICE_CHANGED. Recarregar os preços e exigir reconfirmação. Nunca aceitar total do cliente. Subtotal é a soma dos totais originais, zero na vazia. Alterar nome, preço, destino, atividade ou categoria depois do envio não afeta o snapshot.
+
+**Produção.** K avança uma linha inteira PENDING → IN_PROGRESS → READY. S registra READY → DELIVERED. Sem saltos, regressão ou edição de quantidade. Cada avanço incrementa apenas a revisão do item. Fila de preparo seleciona PENDING e IN_PROGRESS, lista de entrega seleciona READY. DELIVERED sai de ambas. Independem do status financeiro, da atividade atual do catálogo e da mesa. Não filtrar pela lista de comandas ativas.
+
+**Quitação.** COUNTER permite pagar em qualquer estágio. TABLE aceita READY e DELIVERED. Havendo PENDING ou IN_PROGRESS, bloquear, exceto quando G confirma explicitamente no próprio pagamento com motivo e auditoria. Não persistir autorização reutilizável. Recusar exceção sem necessidade ou para balcão. Nenhuma quitação marca entrega, retira item pendente da fila ou muda sua revisão. `allowWaiterCloseOrder` e percentual configurado não produzem efeito.
+
+## Contratos Spring e BFF
+
+Prefixar os caminhos Spring com `/api` no navegador. Listas fechadas de campos. UUID canônico, instantes UTC ISO 8601, versões inteiras não negativas seguras em JavaScript, dinheiro como string decimal canônica com ponto e duas casas, sem sinal, expoente ou zeros inteiros redundantes. Faixa do catálogo para unitários e do pagamento para recebimento. Textos em pontos de código, sem controles, espaços externos ou apenas espaços. Motivos com 1–250 caracteres. Campos opcionais de entrada devem ser omitidos quando ausentes.
+
+### Consultas GET, sucesso 200
+
+Coleções aceitam somente os filtros indicados e `page`, `size` do CD-003 (padrões 0 e 20, limites 0–21474836 e 1–100). Retornar `items, page, size, totalElements` do mesmo escopo. Filtro omitido inclui todos os valores permitidos. Ordenação ascendente, desempate pelo ID da linha. Paginação pode mudar entre leituras.
+
+Definir identificação comum com `orderId, number, serviceType, tableLabel, customerLabel`, nulo no identificador inaplicável. Resumo acrescenta `status, version, openedAt, subtotal`. Cartão de produção inclui apenas identificação comum e `batchId, itemId, productName, quantity, destination, notes, sentAt, startedAt, readyAt, productionStatus, version` do item, com ausências nulas. Nunca incluir preço, subtotal, pagamento ou estado financeiro no cartão, inclusive no JSON, HTML e erros de cozinha.
+
+| Caminho | Grupo | Filtros e resposta |
+| --- | --- | --- |
+| `/orders/tables` | S | `state` FREE, OCCUPIED ou CLOSING. Mesas ativas por label com tableId, label, capacity, state, orderId e number, últimos dois nulos se livre |
+| `/orders/categories` | S | Categorias ativas por nome com id, name |
+| `/orders/products` | S | `categoryId` opcional local. Filtro opcional `ids` com 1–50 UUIDs canônicos distintos separados por vírgula, inválidos ou repetidos retornam 400. Consultar em uma instrução e omitir inativos, ausentes ou externos. Somente disponíveis por nome com id, categoryId, name, destination, price |
+| `/orders` | S, C | `serviceType` TABLE ou COUNTER e `status` OPEN ou CLOSING opcionais. Resumos ativos por openedAt |
+| `/orders/{orderId}` | S, C | Sem query. Resumo inclusive final com items por sentAt, batchId e itemId. Cada linha traz batchId, sentAt, itemId, productName, quantity, notes, destination, unitPrice, totalPrice, productionStatus e version do item |
+| `/kitchen/items` | K | `destination` KITCHEN ou BAR. Cartões em preparo por sentAt, itemId |
+| `/orders/ready-items` | S | Cartões prontos por readyAt, itemId, inclusive após pagamento |
+
+### Comandos
+
+Todos os POST abaixo exigem **Idempotency-Key** única no cabeçalho, UUID canônico 8-4-4-4-12 em ambas as camadas, v4 gerado pelo cliente por intenção. O nome da operação identifica a rota lógica, independente do ID. `version` é da comanda salvo nas duas últimas linhas. Resposta de estado contém `orderId, number, status, version` resultantes.
+
+| Método e caminho | Grupo e operação | Corpo JSON | Sucesso |
+| --- | --- | --- | --- |
+| POST `/orders` | S · OPEN_ORDER | serviceType e exatamente tableId para TABLE ou customerLabel para COUNTER | 201 estado |
+| POST `/orders/{orderId}/batches` | S · SEND_BATCH | version e items com 1–50 objetos de productId, quantity inteira 1–999, expectedUnitPrice e notes opcional | 201 estado mais batchId, sentAt, subtotal e itemIds na ordem enviada |
+| POST `/orders/{orderId}/closing` | S, C · REQUEST_BILL | version | 200 estado |
+| POST `/orders/{orderId}/reopen` | S, C · REOPEN_ORDER | version | 200 estado |
+| POST `/orders/{orderId}/cancel` | S · CANCEL_EMPTY_ORDER | version, reason | 200 estado |
+| POST `/orders/{orderId}/payments` | C · CONFIRM_PAYMENT | version, method, receivedAmount. Somente G pode acrescentar overridePendingProduction=true junto com overrideReason | 201 estado mais paymentId, paymentStatus, method, receivedAmount, appliedAmount, changeAmount, confirmedAt |
+| POST `/kitchen/items/{itemId}/advance` | K · ADVANCE_ITEM | version, productionStatus de destino IN_PROGRESS ou READY | 200 itemId, productionStatus, version, changedAt |
+| POST `/orders/items/{itemId}/deliver` | S · DELIVER_ITEM | version | 200 itemId, productionStatus, version, changedAt |
+
+No BFF e no Spring aceitar somente ausência dos dois campos de exceção ou overridePendingProduction estritamente true com overrideReason válido de 1–250 caracteres. Outras combinações, inclusive false, retornam 400 VALIDATION_ERROR. Par válido para CASHIER implica 403 FORBIDDEN antes de consultar comanda ou reserva.
+
+**Retroação sobre CD-003.** PATCH `/store/tables/{id}/status` mantém G, active, version, resposta, auditoria e ausência de chave. Ao desativar, depois de validar revisão e transição sob lock exclusivo de dining_table, consultar em nova instrução se há OPEN ou CLOSING local. Se houver, 409 TABLE_IN_USE mesmo vazia, sem alterar cadastro. Mostrar “Encerre a comanda antes de desativar a mesa.” Não expor gestão ao garçom.
+
+### Fronteira e falhas
+
+- Spring Security nega por padrão e verifica sessão, troca pendente e papel da rota antes de resolver o corpo. Tenant, autor e correlação derivados no servidor. BFF permite somente pares publicados, reconstrói rota e query, exige origem exata APP_ORIGIN em escrita, monta Bearer de cd_session HttpOnly, SameSite=Lax, Path=/ e Secure em produção. Ignorar identidade e autorização fornecidas pelo navegador. Ampliar o cliente de backend para repassar **somente** a chave validada como cabeçalho adicional nos POST previstos, sem regenerar ou aceitar múltiplos valores.
+- Nas duas camadas validar JSON estrito, mídia, tamanho (até 128 KiB UTF-8 nos novos comandos), campos, tipos, limites, enums e query sem repetições. Sem nulos, valores extras, tenantId, preço autoritativo, campos de auditoria ou coerções. BFF encaminha texto original após validação observável. Spring arbitra duplicatas, tokens residuais e inteiros lexicais com StrictJson e records validados. Sem proxy genérico ou redirects de upstream. Caminho inválido 404, método indevido 405.
+- Projetar saídas por operação, `Cache-Control: private, no-store` também em erros. Envelope `code, message` em pt-BR para a mensagem, `fields` opcional só com campos públicos. Manter códigos do CD-003 para 400 VALIDATION_ERROR (inclusive chave ausente ou inválida), 415, 401, 403, 404, 500 e 503. Corpo excessivo 413 PAYLOAD_TOO_LARGE. Limpar cookie somente em 401 de sessão. Nunca expor detalhes internos.
+- Com entrada válida e permissão da rota, toda busca por alvo, referência ou filtro é local. Ausente ou de outra unidade resulta em 404 NOT_FOUND indistinguível. Verificar permissão contextual antes de revelar conflito ou replay (403 FORBIDDEN para CASHIER tentando override). Em intenção inédita validar existência das referências, revisão, transição, disponibilidade, preço e limites aplicáveis. Com chave já usada, aplicar a regra de replay abaixo antes das precondições mutáveis.
+
+| 409 | Condição e recuperação |
+| --- | --- |
+| IDEMPOTENCY_CONFLICT | Mesma chave e operação com alvo ou conteúdo diferente. Não repetir automaticamente |
+| STALE_VERSION, INVALID_TRANSITION | Revisão vencida ou estado incompatível com revisão atual, inclusive cancelar com consumo. Reconsultar |
+| TABLE_INACTIVE, TABLE_IN_USE | Mesa indisponível ou já vinculada. Atualizar mapa |
+| PRODUCT_UNAVAILABLE, PRICE_CHANGED | Inativo, variação ausente ou preço divergente. Atualizar carrinho e reconfirmar |
+| ORDER_LIMIT_EXCEEDED, AMOUNT_MISMATCH | Limite monetário excedido ou recebido diferente do subtotal positivo. Corrigir antes de confirmar |
+| PRODUCTION_PENDING, OVERRIDE_NOT_APPLICABLE | Mesa com produção incompleta sem exceção ou exceção inaplicável. Recarregar produção |
+
+## Transação, idempotência e auditoria
+
+Uma transação local curta em READ COMMITTED por comando. Validar forma e calcular impressão digital antes dos locks. Nenhuma chamada externa, espera humana ou polling na transação. Seguir esta ordem global, pulando recursos dispensáveis, sem promoção de lock ou retorno a uma etapa anterior.
+
+1. `tenant FOR SHARE` ativo → `user_account FOR SHARE` do ator. Revalidar expiração, vínculo, papel, atividade, pendência e auth_version após espera e antes do replay. Preservar ordem de contas por UUID do CD-003. Revogação vencedora impede escrita e replay. Reautenticação válida da mesma conta exige permissão atual, inclusive para exceção.
+2. Reservar **uma** chave antes dos locks de negócio, com inserção que ignora somente conflito da unicidade de idempotência. Hash de JSON canônico determinístico, sem concatenação por delimitadores, sobre operação, alvo canônico (coleção na abertura, UUID do caminho nos demais casos) e DTO validado serializado em ordem fixa de campos, UUIDs normalizados e arrays na ordem recebida, incluindo revisão, preços esperados, observações e motivo. Não incluir token ou correlação. Se houver disputa, aguardar definição. Após commit alheio, ler registro em nova instrução, comparar hash e devolver status HTTP e corpo originais se autorizado e idêntico, mesmo após avanço de revisão ou fechamento. Divergência dá 409. Após rollback alheio, adquirir a reserva e executar normalmente. Sem segundo evento ou recálculo em replay. Não entregar resultado incompleto.
+3. `dining_table FOR UPDATE` para abrir TABLE, desativar ou mudar estado da comanda de mesa, inclusive quitar e cancelar. Para alvo por comanda, descobrir table_id por leitura local sem lock e reconferir vínculo ao travar a comanda. Na abertura reler atividade e consultar ocupação após obter a mesa. Índice parcial como segunda defesa. Traduzir colisão de uq_active_table_order após rollback em TABLE_IN_USE. COUNTER dispensa mesa.
+4. `customer_order FOR UPDATE` para todo comando sobre comanda existente, inclusive envio. Envio não precisa da mesa e nunca tenta travá-la depois. Abertura insere nova raiz. Conferir versão após espera. Serializar subtotal, inserção de lotes e pagamento pela raiz. Cancelamento vazio verifica inexistência de linhas e pagamentos. Não usar só a leitura prévia do caixa.
+5. No envio, travar em conjuntos `product FOR SHARE` → `category FOR SHARE` → `product_variant FOR SHARE`, cada conjunto por UUID crescente, sem intercalar produtos e categorias. Reler vínculos e preço estabilizados conforme CD-003. Em quitação de COUNTER somar snapshots por SELECT sem travar itens sob o lock da comanda. Na de TABLE, estabilizar os `order_item` da comanda em ordem de UUID com FOR UPDATE somente dos itens, recalcular total e pendências depois da espera. Para preparo e entrega basta o lock do próprio item. Atualização condicional por tenant, ID, revisão e origem esperada, sem voltar à comanda. Zero linhas exige distinguir ausência, revisão vencida e transição inválida.
+6. Persistir mudanças, eventos e resposta da reserva antes do commit. Emitir sucesso só depois. Falha em qualquer etapa desfaz tudo, inclusive a reserva. Conflito conhecido da unicidade de pagamento protege contra segunda quitação, 409 INVALID_TRANSITION. Não mapear erro SQL desconhecido como duplicata. Timeout de lock ou deadlock abortado implica rollback, 503 recuperável e repetição com a mesma chave.
+
+A ordem evita ciclos entre os fluxos descritos. Em particular, quem espera pela mesa ainda não detém a comanda e quem avança produção nunca espera pelo caixa. Duas chaves para o mesmo comando não garantem replay entre si. Revisão e unicidades protegem a mesma raiz. Aberturas independentes de balcão com rótulos iguais são legítimas.
+
+**Auditoria.** Reutilizar audit_event somente de acréscimo, com tenant, ator real, papel congelado, instante, ação, tipo e UUID alvo, correlação de servidor e motivo apenas nas decisões motivadas. Uma ação por mudança explícita, mais uma pela exceção quando houver. Quitação direta registra o estado inicial e final sem evento separado de solicitação.
+
+| Alvo | Eventos e conteúdo permitido em changes |
+| --- | --- |
+| CUSTOMER_ORDER | ORDER_OPENED, BILL_REQUESTED, ORDER_REOPENED, EMPTY_ORDER_CANCELLED e ORDER_CLOSED. Tipo de atendimento, mesa se houver, estado e revisão antes/depois quando aplicáveis. Motivo obrigatório no cancelamento |
+| ORDER_BATCH | BATCH_SENT com orderId, contagem de linhas, total do lote e revisões da comanda |
+| ORDER_ITEM | ITEM_STARTED, ITEM_READY, ITEM_DELIVERED com batchId, estágio e revisão anterior e nova |
+| CUSTOMER_ORDER | CLOSING_OVERRIDDEN com motivo obrigatório, IDs dos itens pendentes e correlação do pagamento |
+| PAYMENT | PAYMENT_CONFIRMED com orderId, método e os três valores, correlacionado ao fechamento |
+
+Sem evento em consulta, recusa, replay ou rollback. Preservar TABLE_DEACTIVATED na desativação efetiva. Não registrar nome do cliente, notas, corpos, chaves, hashes, credenciais, tickets, cookies ou tokens em logs ou auditoria. Motivo fica no campo próprio de auditoria, fora de logs.
+
+## Experiência em pt-BR
+
+- **Conta nas três telas.** Nome da unidade, nome do usuário, perfil traduzido, “Alterar senha”, “Sair” com confirmação e aviso de pendências locais e “← Voltar à gestão” para G.
+- **Revisão do carrinho.** Usar ids em /orders/products após PRICE_CHANGED e na restauração de rascunhos. Em STALE_VERSION de SEND_BATCH preservar linhas não enviadas, recarregar comanda e pedir revisão antes de enviar com versão atual e nova chave.
+- **Salão, primeiro em 360 px.** Mapa em cartões ou lista com “Todas”, “Livres”, “Ocupadas”, “Fechando” e aba “Balcão”. Abrir mesa livre com confirmação ou informar “Nome ou senha de retirada”. Exibir número da comanda, situação, consumo e ações permitidas. Selecionar categoria e produto, ajustar quantidade e observação por linha, revisar total estimado, enviar e solicitar conta ou reabrir. Listas paginadas precisam alcançar a última opção. Para S, “Encerrar sem consumo” com identificação, motivo e confirmação em ambos os tipos.
+- **Carrinho recuperável.** Guardar em armazenamento local da aba que sobreviva à recarga (sessionStorage), separado por conta, unidade e comanda autenticadas. Salvar somente linhas, nomes de produtos, preços vistos, observações e revisão. Antes do POST guardar a intenção de envio congelada com chave, alvo e corpo. Distinguir rascunho, “Aguardando confirmação” e “Enviado”. Recuperar após recarga apenas para a mesma identidade autorizada. Remover rascunho confirmado ou descartado e limpar dados locais no logout explícito. Avisar sobre pendências antes de sair ou fechar a aba. Não persistir credenciais. Se armazenamento falhar, avisar antes do envio sobre perda de recuperação.
+- **Rede e disputa.** Mostrar conexão e hora da última leitura válida. Em todo POST persistir na aba a intenção pendente por conta, unidade e operação antes de enviar, impedir clique duplo e manter a mesma intenção enquanto o resultado for incerto, inclusive abertura e pagamento. Permitir “Verificar envio” ou “Verificar pagamento” repetindo exatamente a requisição original. Limpar a intenção após resposta definitiva. Disponibilizar pendências mesmo que a comanda tenha saído da lista ativa. Sem confirmação otimista nem fila de envio offline. Após erro definitivo de preço, preservar linhas, buscar novamente os produtos, mostrar preço anterior, atual e novo total, pedir confirmação explícita e usar nova chave. Indisponível exige remover ou substituir. Em STALE_VERSION recarregar e revisar sem mesclar ou reenviar automaticamente. Atualizar projeções após sucesso ou replay, sem aplicar resposta antiga sobre leitura mais nova.
+- **Cozinha.** Cartões de alto contraste com texto grande, identificação e número, destino, tempo decorrido desde envio, quantidade, produto e observações em destaque. Filtros “Todos”, “Cozinha” e “Bar”. Mostrar “Iniciar preparo” ou “Marcar como pronto”. Área “Prontos” no salão permite “Marcar como entregue” inclusive para balcão pago e mesa liberada. Em conflito atualizar a linha e informar a mudança.
+- **Atualização.** Carregar ao abrir, consultar a cada 5 s enquanto visível e ao retomar, com botão “Atualizar”. Aplicar ao KDS, prontos, ocupação e caixa ativo, preservando edição local. Uma consulta em voo por visão, descartar respostas ultrapassadas por filtro, página ou comando. Exibir “Última atualização”, indicar falha mantendo dados sinalizados como desatualizados e oferecer nova tentativa. Parar em 401/403 ou desmontagem. Sem alertas de eventos.
+- **Caixa.** Lista de mesas e balcões ativos e detalhe lado a lado em tablet/desktop quando couber, em coluna a 360 px. Mostrar linhas, quantidades, unitários, totais, produção, subtotal e valor exato somente leitura. Seleção explícita entre “Dinheiro”, “Pix”, “Cartão de crédito” e “Cartão de débito”. Confirmar identificação, método e valor recebido manualmente. Sem pré-selecionar exceção. Mostrar pendências de mesa e apenas para G oferecer “Fechar com preparo pendente” com motivo. Em mudança durante a confirmação, exigir revisão. Após sucesso mostrar comprovante em tela com valor e método, retirar da lista e atualizar ocupação.
+- **Acessibilidade.** Sem rolagem horizontal, textos longos quebráveis, ações de pelo menos 44 × 44 px, estados por texto além da cor. Formatar reais sem ponto flutuante. Cobrir carregamento, vazio e erro. Diálogos rotulados com teclado, foco inicial, contenção, Escape antes de enviar e retorno ao acionador. Focar primeiro erro associado. Anunciar sucesso por toast acessível só após confirmação. Polling não rouba foco nem anuncia toda a lista a cada ciclo.
+
+## Consultas e contenção
+
+- Projetar mesas por LEFT JOIN com a comanda ativa e filtros no banco. Para caixa, paginar comandas antes de agregar linhas da página, sem multiplicar valores por joins com pagamentos. Detalhe e subtotal devem corresponder à mesma revisão, por consulta única ou snapshot consistente de leitura. Nunca somar apenas linhas da página visível. Usar joins compostos até o atendimento na fila, sem hidratar entidades por linha.
+- Avaliar índices por tenant em customer_order (opened_at, id) parcial para ativos, order_batch (order_id, sent_at, id), order_item (batch_id, id) e parciais de produção por destino e de prontos por ready_at, id. sent_at pertence ao lote. Medir ordenação da fila entre lotes, inclusive sem filtro, antes de adicionar índices. Verificar planos com muitos pedidos fechados e poucos itens ainda em preparo. Índices de produção aumentam custo de cada avanço.
+- Contagem exata e filtro residual podem percorrer O(N) linhas locais. Para F itens na fila, ordenação completa pode custar O(F log F). Detalhe e quitação percorrem M itens, com até O(M log M) para ordenar locks. Envio processa L linhas, ordena D produtos distintos em O(D log D) e pode ler M itens para validar o limite. Medir esperas do caixa sobre preparo e da desativação de unidade sobre os comandos. Sem lock exclusivo por restaurante.
+- Orçamento por coleção além de autenticação e validação do filtro, uma consulta de página, uma contagem e no máximo uma agregação em lote. Detalhe em até duas consultas. Envio busca produtos, categorias e variações em três leituras de conjuntos, com inserções agrupadas. Medir custo do polling por tela visível e tamanho de respostas. Sem consulta por item.
+
+## Critérios de aceite da implementação
+
+Usar PostgreSQL 17 real via Testcontainers com Flyway, Hibernate e Spring Security. Coordenar corridas com transações independentes e barreiras observáveis, verificar commit em terceira conexão e repetir nas duas ordens relevantes. Não usar sleeps como prova de concorrência.
+
+| ID | Prova e resultado esperado |
+| --- | --- |
+| 01 | Migrar do zero e de V3 populada, reiniciar com validate e preservar equipe, catálogo e auditoria. SQL direto rejeita tenant nulo, referências cruzadas inclusive autor e par produto/variação incoerente, tipo/mesa/rótulo incompatíveis, duas ativas na mesma mesa, snapshots alterados, estágio sem instantes, total inválido e segundo pagamento |
+| 02 | Parametrizar todos os pares em Spring e BFF para os seis perfis. Confirmar 401, troca pendente, 403 por grupo e por override, 404 A↔B em IDs e filtros com chave nova, isolamento de listas, contagens e replay. ADMIN sem operação e WAITER sem pagamento mesmo com configuração ligada. Manter gestão protegida |
+| 03 | Testar origem, mídia, excesso de tamanho, chave ausente, duplicada ou inválida, JSON residual, duplicatas inclusive nas linhas, preço numérico ou escala extra, revisão fracionária, tenant e total injetados, query repetida, cookies, no-store, erros sanitizados e preservação da chave pelo BFF |
+| 04 | Duas aberturas TABLE com chaves diferentes dão um 201 e um 409. Abertura contra desativação nunca deixa mesa inativa ocupada. PATCH falha em OPEN e CLOSING, funciona após liberação. Conferir mapa, solicitação, bloqueio de lote, reabertura e cancelamento motivado por S nos dois tipos (CLOSING vazio apenas como estado defensivo). Negar cancelamento com consumo |
+| 05 | Enviar 1 e 50 linhas, produtos repetidos com notas distintas e destinos diferentes. Rejeitar 0 e 51 linhas, quantidades 0 e 1000. Testar 0.01, preço máximo × 999, limite acumulado e centavos exatos. Disputar envio com edição de preço e desativação de produto ou categoria. Ou snapshot anterior íntegro ou recusa integral. Confirmar novo preço e preservar histórico após edição |
+| 06 | Para cada POST repetir em paralelo e após perda de resposta, inclusive depois de fechar. Mesmo status, IDs e corpo, um único efeito. Mesma chave com outro alvo, ordem de linhas, revisão, valor ou motivo dá 409. Verificar independência por ator, operação e loja. Forçar rollback e reutilizar chave. Revogar sessão durante espera e retirar privilégio de exceção antes de replay. Nenhuma resposta protegida indevida |
+| 07 | Dois operadores no mesmo estágio geram um sucesso e um 409. Testar saltos, regressões e entrega duplicada. Conferir filtro, ordenação, instante e autor reais, ausência de informação financeira no KDS em rede e tela. READY sai da fila e aparece em Prontos, DELIVERED desaparece |
+| 08 | Executar demonstração da mesa de R$ 30,00. Recusar em PENDING e IN_PROGRESS. Quitar em READY sem exigir entrega. Repetir com exceção de G, rejeitar motivo vazio e exceção desnecessária. Reocupar a mesa e concluir itens antigos pelo número correto. Conferir liberação imediata e eventos correlacionados |
+| 09 | Abrir dois balcões B12. Quitar um antes do preparo, verificar CLOSED fora do caixa e ainda presente no KDS. Avançar até entrega sem afetar o outro. Testar quatro métodos, valor menor, maior, zero, vazio, sem taxa com preferência ativa e troco sempre zero |
+| 10 | Disputar pagamento com outro pagamento de chave distinta, envio, reabertura e último avanço a READY. Nunca cobrar subtotal antigo após lote vencedor, aceitar lote após fechamento ou duplicar receita. Disputar cancelamento vazio com envio. Verificar progresso de comandas independentes, inclusive em outra loja, e ausência de ciclos nas corridas |
+| 11 | Falhar auditoria após lote, exceção e pagamento e falhar persistência do resultado. Conferir rollback de revisão, ocupação, itens, pagamento, eventos e reserva. Validar histórico imutável, atores distintos, motivos e ausência de segredos em logs e auditoria |
+| 12 | Vitest e Playwright em 360 px, tablet e desktop com sessões distintas. Conferir destinos e /inicio, status HTTP inicial antes do streaming, teclado e foco, restauração isolada de rascunho, perda de resposta, reconfirmação, resposta obsoleta do polling, falha e recuperação, atualização manual e automática em até um ciclo mais latência normal |
+| 13 | Comparar 1 e 100 registros por página e 1 e 50 linhas por envio sem N+1. Registrar volumes, planos EXPLAIN ANALYZE, contagens, latências, duração e espera dos locks. Executar unitários de cálculo, políticas e transições, integrações, regressões CD-001 a CD-003 com novos destinos, lint, tipos, builds e CI |
+
+## Decisões em aberto e limites
+
+A retenção de resultados de idempotência além da demonstração e a transição de eventuais pagamentos históricos sem turno continuam abertas. Nenhuma rotina de expurgo ou migração histórica neste slice.
+
+- CD-005 fica com eventos após commit, SSE, tickets, alertas e reconexão. Sem WebSocket.
+- CD-006 fica com pizzas, tamanhos, sabores, bordas e adicionais.
+- CD-007 fica com cash_register_shift, fundo, sangria, suprimento, conferência, serviço de 10% ou outro percentual, divisão por pessoas, parciais, mistos, troco, recebimento pelo garçom e impressão 80 mm/A4.
+- CD-008 fica com transferência de mesa e cancelamento de itens enviados. CD-009 fica com dashboard financeiro e relatórios por dia operacional.
+- Réplica única online. Sem outbox, worker de publicação, Kafka, operação totalmente offline, desconto manual, cortesia, integração fiscal, TEF ou drivers de impressão.

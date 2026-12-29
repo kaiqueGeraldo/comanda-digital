@@ -5,6 +5,10 @@ $previous = @{}
 $apiPort = if ($env:CD_API_PORT) { [int]$env:CD_API_PORT } else { 8180 }
 Push-Location $PSScriptRoot
 try {
+    $previous['APP_ORIGIN'] = $env:APP_ORIGIN
+    $previous['PUBLIC_API_URL'] = $env:PUBLIC_API_URL
+    $env:PUBLIC_API_URL = $null
+    $env:APP_ORIGIN = if ($SomenteBackend -and $env:CD_WEB_PORT) { "http://localhost:$env:CD_WEB_PORT" } else { 'http://localhost:3100' }
     if (!$SomenteBackend) {
         if (!(Get-Command npm.cmd -ErrorAction SilentlyContinue)) { throw 'Instale Node.js 24 com npm.' }
         $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Any, 3100)
@@ -46,12 +50,11 @@ try {
     if (!$SomenteBackend) {
         Set-Location comanda-digital-frontend
         # As credenciais da API nao devem chegar aos processos do npm e do Next.
-        foreach ($key in 'DB_PASSWORD','ADMIN_PASSWORD','ADMIN_EMAIL','JWT_SECRET','API_URL','APP_ORIGIN') {
+        foreach ($key in 'DB_PASSWORD','ADMIN_PASSWORD','ADMIN_EMAIL','JWT_SECRET','API_URL') {
             $previous[$key] = [Environment]::GetEnvironmentVariable($key)
             [Environment]::SetEnvironmentVariable($key, $null)
         }
         $env:API_URL = "http://127.0.0.1:$apiPort"
-        $env:APP_ORIGIN = 'http://localhost:3100'
         if ($Reinstalar -or !(Test-Path -LiteralPath node_modules -PathType Container)) {
             npm.cmd ci
             if ($LASTEXITCODE) { throw 'Falha ao instalar dependencias do frontend.' }
@@ -61,6 +64,9 @@ try {
         if ($LASTEXITCODE) { throw 'Falha no Next.js. Confira a porta 3100 e a versao do Node.js.' }
     }
 } finally {
-    foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
+    foreach ($key in $previous.Keys) {
+        if ($null -eq $previous[$key]) { Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue }
+        else { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
+    }
     Pop-Location
 }

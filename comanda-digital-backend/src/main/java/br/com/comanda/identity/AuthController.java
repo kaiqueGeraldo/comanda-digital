@@ -14,12 +14,14 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/auth")
 class AuthController {
+    private final SessionChanges sessions;
     private final Accounts accounts;
     private final Tokens tokens;
     private final PasswordEncoder encoder;
     private final String fallback;
 
-    AuthController(Accounts accounts, Tokens tokens, PasswordEncoder encoder) {
+    AuthController(Accounts accounts, Tokens tokens, PasswordEncoder encoder, SessionChanges sessions) {
+        this.sessions = sessions;
         this.accounts = accounts;
         this.tokens = tokens;
         this.encoder = encoder;
@@ -56,13 +58,13 @@ class AuthController {
         if (!Passwords.valid(input.newPassword()) || input.newPassword().equals(input.currentPassword())) {
             return Errors.validation(Map.of("newPassword", "Use uma senha diferente, com pelo menos 8 caracteres e até 72 bytes."));
         }
-        return mutationResult(accounts.rotatePassword(account.id, account.authVersion, encoder.encode(input.newPassword())));
+        return mutationResult(sessions.revoke(account, encoder.encode(input.newPassword())));
     }
 
     @PostMapping("/logout")
     ResponseEntity<?> logout(@AuthenticationPrincipal Account account, @RequestBody(required = false) byte[] body) {
         if (body != null && body.length != 0) return Errors.validation(null);
-        return mutationResult(accounts.revokeSession(account.id, account.authVersion));
+        return mutationResult(sessions.revoke(account,null));
     }
 
     private ResponseEntity<?> mutationResult(int updated) {

@@ -43,6 +43,7 @@ record Batches(Orders orders, Sales sales) {
         var order=orders.lock(ctx,target,batch.version,false);
         if (!order.status().equals("OPEN")) throw Commands.invalidState();
         var products=sales.lock(tenant,batch.items.stream().map(Line::productId).collect(Collectors.toSet()));
+        var lines=new ArrayList<br.com.comanda.shared.Signal.Line>();
         var ids=new ArrayList<UUID>();
         var rows=new ArrayList<Object[]>();
         var amount=BigDecimal.ZERO;
@@ -52,6 +53,7 @@ record Batches(Orders orders, Sales sales) {
             amount=amount.add(value);
             UUID item=UUID.randomUUID();
             ids.add(item);
+            lines.add(new br.com.comanda.shared.Signal.Line(item,product.destination()));
             rows.add(new Object[]{tenant,item,id,line.productId,product.variant(),product.name(),product.price(),
                     line.quantity,value,product.destination(),line.notes});
         }
@@ -68,6 +70,7 @@ record Batches(Orders orders, Sales sales) {
         db.update("update customer_order set version=version+1 where tenant_id=? and id=?",tenant,target);
         orders.audit().record(ctx.audit(),tenant,"ORDER_BATCH",id,"BATCH_SENT",Map.of("orderId",target,
                 "lineCount",rows.size(),"total",amount.toPlainString(),"version",Map.of("before",batch.version,"after",batch.version+1)));
+        orders.events().publishEvent(br.com.comanda.shared.Signal.batch(tenant,target,id,sent,lines));
         var result=order.state("OPEN",batch.version+1);
         result.putAll(Map.of("batchId",id,"itemIds",ids,"sentAt",sent,"subtotal",subtotal.toPlainString()));
         return result;

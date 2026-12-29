@@ -201,6 +201,11 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
       }
       await ordering(browser,baseURL!,fresh,store.request);
     }
+    const station=width===360 ? await store.newPage() : undefined;
+    if(station) {
+      await station.goto("/salao");
+      await expect(station.locator(".sync")).toHaveText(/Conectado/);
+    }
     const disable = row.getByText("Desativar");
     await disable.click();
     await expect(dialog).toContainText("Todos perderão");
@@ -209,6 +214,10 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
     await disable.click();
     await dialog.getByText("Confirmar").click();
     await expect(row.getByText("Inativa")).toBeVisible();
+    if(station) {
+      await expect(station.getByText(/Sessão inválida/)).toBeVisible({timeout:2000});
+      await station.close();
+    }
     if(width<1024) await page.getByRole("button",{name:"Abrir menu"}).click();
     await page.getByRole("link",{name:"Visão geral"}).click();
     await expect(page.locator(".totals div").filter({hasText:"Inativas"}).locator("dd")).toHaveText("1");

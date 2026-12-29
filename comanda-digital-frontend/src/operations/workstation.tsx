@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Identity } from "../session";
 import { canonical, operation, operationBody } from "../operation-contracts";
 import { ArrowLeft, BellRing, CircleCheck, Grid2X2, Plus, Store, Users } from "lucide-react";
@@ -9,6 +9,8 @@ import { Badge, Button, Card, EmptyState, SyncStatus, Toast } from "../component
 import { Modal } from "../components/ui/modal";
 import { HistoryGuard } from "../app/gestao/history";
 import { destinations } from "../app/gestao/model";
+import { Channel, ChannelContext } from "./channel";
+import { useAlerts } from "./alerts";
 import { Tabs, useView } from "./live";
 import { Consumption } from "./detail";
 import {
@@ -34,6 +36,20 @@ export type Act = (action: string, body: object, title: string) => void;
 type Confirmation = { path: string; body: object; title: string; snapshot?: string };
 
 export function Workstation({ area, user }: { area: Area; user: Identity }) {
+  return <Connected key={[area,user.id,user.tenantId,user.role].join(":")} area={area} user={user} />;
+}
+
+function Connected({area,user}: {area: Area; user: Identity}) {
+  const [channel] = useState(()=>new Channel());
+  const [status,setStatus] = useState("Conectando");
+  useEffect(()=>channel.start(setStatus),[channel]);
+  if (channel.denied) return <p role="alert">{status} <a href={status.startsWith("Altere") ? "/alterar-senha" : "/login"}>Continuar</a></p>;
+  return <ChannelContext.Provider value={channel}>
+    <Station area={area} user={user} status={status}/>
+  </ChannelContext.Provider>;
+}
+
+function Station({area,user,status}: {area: Area; user: Identity; status: string}) {
   const manager = user.role === "OWNER" || user.role === "MANAGER";
   const prefix = "cd4:" + user.tenantId + ":" + user.id + ":";
   const drafts = prefix + "draft:";
@@ -62,10 +78,10 @@ export function Workstation({ area, user }: { area: Area; user: Identity }) {
   const kitchen = area === "cozinha",
     checkout = area === "caixa",
     ready = tab === "ready";
+  const alerts = useAlerts(kitchen,filter);
   const detail = useView<Detail>(selected ? "/orders/" + selected : "", epoch);
   const disabled = !!pending || busy || !hydrated;
   const snapshot = useMemo(() => JSON.stringify(detail.data), [detail.data]);
-  const outdated = !!confirmation?.snapshot && (!detail.fresh || confirmation.snapshot !== snapshot);
   useEffect(() => {
     if (!success) return;
     const timer = window.setTimeout(() => setSuccess(""), 5000);
@@ -215,9 +231,15 @@ export function Workstation({ area, user }: { area: Area; user: Identity }) {
       ? "/kitchen/items?page=" + page + (filter ? "&destination=" + filter : "")
       : checkout
         ? ""
-        : "/orders/ready-items?page=" + (ready ? page : 0),
+        : ready ? "/orders/ready-items?page=" + page : "/orders/ready-items?size=1",
     epoch,
   );
+  const changedSnapshot = !!confirmation?.snapshot && (confirmation.snapshot !== snapshot || !!detail.error ||
+    (checkout && (!!orders.error || !orders.data?.items.some(row=>row.orderId===selected))));
+  const [rejected, reject] = useState<Confirmation>();
+  if (changedSnapshot && rejected !== confirmation) reject(confirmation);
+  const stale = changedSnapshot || (!!confirmation && rejected === confirmation);
+  const outdated = !!confirmation?.snapshot && (stale || !detail.fresh || (checkout && !orders.fresh));
   const views = [list, orders, queue, detail];
   const times = views.flatMap((view) => (view.time ? [view.time] : []));
   const term = search.trim().toLowerCase();
@@ -228,9 +250,27 @@ export function Workstation({ area, user }: { area: Area; user: Identity }) {
   );
   const paged = tables ? list.data : queue.data;
   function changeFilter(next: string) {
+    alerts.clear();
     setPage(0);
     setFilter(next);
   }
+  useEffect(()=>{
+    if ((tables || ready || kitchen) && page && paged && !paged.items.length) {
+      const timer = setTimeout(()=>setPage(Math.max(0,Math.ceil(paged.totalElements/paged.size)-1)),0);
+      return ()=>clearTimeout(timer);
+    }
+  },[tables,ready,kitchen,page,paged]);
+  const listing = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<{node:Element; index:number} | null>(null);
+  useLayoutEffect(()=>{
+    const panel = listing.current;
+    const previous = previousFocus.current;
+    if (!panel || !previous || previous.node.isConnected || document.activeElement !== document.body) return;
+    const controls = panel.querySelectorAll<HTMLButtonElement>(".card:is(button), .production button");
+    const target = controls[Math.min(previous.index,controls.length-1)] ?? panel.closest(".ops")?.querySelector<HTMLButtonElement>(".sync");
+    target?.focus({preventScroll:true});
+    previousFocus.current = null;
+  });
   const content = (
     <div className={"ops " + area + (selected ? " selected" : "")}>
       <HistoryGuard />
@@ -240,7 +280,9 @@ export function Workstation({ area, user }: { area: Area; user: Identity }) {
         {kitchen && (
           <Tabs value={filter} change={changeFilter} options={{ "": "Todos", KITCHEN: "Cozinha", BAR: "Bar" }} />
         )}
+        {kitchen && alerts.control}
         <SyncStatus
+          channel={status}
           time={times.length ? Math.min(...times) : undefined}
           failed={views.some((v) => !!v.error)}
           refresh={() => refresh((n) => n + 1)}
@@ -289,7 +331,11 @@ export function Workstation({ area, user }: { area: Area; user: Identity }) {
         </nav>
       )}
       <div className="split">
-        <div className="listing scroll">
+        <div className="listing scroll" ref={listing} onFocus={event=>{
+          const controls = event.currentTarget.querySelectorAll(".card:is(button), .production button");
+          const index = Array.from(controls).indexOf(event.target);
+          previousFocus.current = index < 0 ? null : {node:event.target,index};
+        }}>
           {tables && (
             <Tabs
               value={filter}
@@ -433,7 +479,8 @@ export function Workstation({ area, user }: { area: Area; user: Identity }) {
                 {queue.data.items.map((row) => {
                   const start = row.productionStatus === "PENDING";
                   return (
-                    <Card key={row.itemId} className={"production " + row.productionStatus}>
+                    <Card key={row.itemId} className={"production " + row.productionStatus + (alerts.marks.has(row.itemId) ? " new" : "")}>
+                      {alerts.marks.has(row.itemId) && <strong>Novo</strong>}
                       <div className="row">
                         {destinations[row.destination]} ·{" "}
                         {Math.max(0, Math.floor((queue.time! - Date.parse(row.sentAt)) / 60000))} min
@@ -487,7 +534,8 @@ export function Workstation({ area, user }: { area: Area; user: Identity }) {
                 order={detail.data}
                 checkout={checkout}
                 manager={manager}
-                disabled={disabled || !detail.fresh}
+                disabled={disabled}
+                fresh={detail.fresh}
                 act={act}
                 storage={drafts + selected}
                 epoch={epoch}
@@ -511,7 +559,7 @@ export function Workstation({ area, user }: { area: Area; user: Identity }) {
       </div>
       {confirmation && (
         <Modal title={confirmation.title} dismiss={() => confirm(undefined)}>
-          {outdated && <p role="alert">A comanda mudou. Volte e confira os dados.</p>}
+          {outdated && <p role="alert">{stale ? "A comanda mudou. Volte e confira os dados." : "Conferindo a comanda…"}</p>}
           <div className="actions">
             <button onClick={() => confirm(undefined)}>Voltar</button>
             <Button

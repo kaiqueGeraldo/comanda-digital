@@ -45,22 +45,25 @@ export function Toast({ children }: { children: ReactNode }) {
     </p>
   );
 }
-export function SyncStatus({ time, failed, refresh }: { time?: number; failed: boolean; refresh: () => void }) {
+export function SyncStatus({ time, failed, refresh, channel = "Conectado" }: { channel?: string; time?: number; failed: boolean; refresh: () => void }) {
   const status = failed
-    ? "Dados desatualizados"
+    ? channel + " · Dados desatualizados"
     : time
-      ? "Conectado · Última atualização " + new Date(time).toLocaleTimeString("pt-BR")
-      : "Carregando…";
+      ? channel + " · Última atualização " + new Date(time).toLocaleTimeString("pt-BR")
+      : channel + " · Carregando…";
   return (
-    <button
-      className="sync"
-      title={status}
-      onClick={refresh}
-      aria-label={(failed ? "Tentar novamente" : "Atualizar") + " · " + status}
-    >
-      <span data-sync={failed ? "failed" : time ? "ok" : "loading"} />
-      <RefreshCw size={17} />
-      <small>{failed ? "Repetir" : time ? new Date(time).toLocaleTimeString("pt-BR") : "…"}</small>
-    </button>
+    <div className="sync-group">
+      <button
+        className="sync"
+        title={status}
+        onClick={refresh}
+        aria-label={(failed ? "Tentar novamente" : "Atualizar") + " · " + status}
+      >
+        <span data-sync={failed || channel === "Desconectado" ? "failed" : time && channel === "Conectado" ? "ok" : "loading"} />
+        <RefreshCw size={17} />
+        <small>{channel}<br/>{failed ? "Repetir" : time ? new Date(time).toLocaleTimeString("pt-BR") : "…"}</small>
+      </button>
+      <span className="sr-only" role="status">{channel}{failed && " · Dados desatualizados"}</span>
+    </div>
   );
 }

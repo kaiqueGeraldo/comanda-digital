@@ -72,6 +72,7 @@ record Payments(Commands commands,Orders orders) {
                 "appliedAmount",payment.receivedAmount,"changeAmount","0.00");
         var changes=new HashMap<String,Object>(amounts);
         changes.put("orderId",target);
+        orders.events().publishEvent(br.com.comanda.shared.Signal.order(tenant,"PAYMENT_CONFIRMED",target));
         orders.audit().record(ctx.audit(),tenant,"PAYMENT",id,"PAYMENT_CONFIRMED",changes);
         var result=orders.close(ctx,order);
         result.putAll(amounts);

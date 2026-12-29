@@ -42,12 +42,25 @@ class Security {
     }
 
     @Bean
-    SecurityFilterChain chain(HttpSecurity http, Tokens tokens, ObjectMapper mapper) throws Exception {
-        // A API aceita apenas Bearer. A validação de origem do cookie ocorre no BFF.
+    SecurityFilterChain chain(HttpSecurity http, Tokens tokens, ObjectMapper mapper,
+            @org.springframework.beans.factory.annotation.Value("${APP_ORIGIN}") String origin) throws Exception {
+        validateOrigin(origin);
+        // O GET do stream usa ticket e origem exata. A sessão das demais rotas protegidas usa Bearer.
         return http.csrf(c -> c.disable()).logout(c -> c.disable()).requestCache(c -> c.disable())
                 .sessionManagement(c -> c.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .addFilterBefore(new Bearer(tokens, mapper), AnonymousAuthenticationFilter.class)
+                // Tomcat inclui /error em resposta já comprometida após falha de I/O.
+                .addFilterBefore((request,response,chain) -> {
+                    var type=request.getDispatcherType();
+                    if ((type==DispatcherType.ASYNC || type==DispatcherType.ERROR || type==DispatcherType.INCLUDE)
+                            && (Boolean.TRUE.equals(request.getAttribute("admittedStream")) ||
+                                response.isCommitted() && "/events/stream".equals(request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI))))
+                        return;
+                    chain.doFilter(request,response);
+                },AnonymousAuthenticationFilter.class)
+                .addFilterBefore(new Bearer(tokens, mapper, origin), AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(c -> c
+                        .requestMatchers(HttpMethod.GET,"/events/stream").permitAll()
+                        .requestMatchers(HttpMethod.POST,"/events/tickets").hasAnyRole("OWNER","MANAGER","KITCHEN","WAITER","CASHIER")
                         .requestMatchers(HttpMethod.GET, "/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/auth/login").permitAll()
                         .requestMatchers(HttpMethod.GET, "/auth/me").authenticated()
@@ -81,11 +94,24 @@ class Security {
                 .build();
     }
 
+    static void validateOrigin(String origin) {
+        try {
+            var uri=java.net.URI.create(origin);
+            if (List.of("http","https").contains(uri.getScheme()) && uri.getHost()!=null &&
+                    uri.getRawUserInfo()==null && uri.getPort()!=0 && uri.getPort()<=65535 &&
+                    !origin.endsWith(":") && origin.equals(uri.getScheme()+"://"+uri.getRawAuthority())) return;
+        } catch (RuntimeException ignored) {}
+        throw new IllegalArgumentException("APP_ORIGIN inválida");
+    }
+
     static class Bearer extends OncePerRequestFilter {
         private final Tokens tokens;
         private final ObjectMapper mapper;
 
-        Bearer(Tokens tokens, ObjectMapper mapper) {
+        private final String origin;
+
+        Bearer(Tokens tokens, ObjectMapper mapper, String origin) {
+            this.origin=origin;
             this.tokens = tokens;
             this.mapper = mapper;
         }
@@ -94,6 +120,33 @@ class Security {
         protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
                 throws ServletException, IOException {
             String path = req.getRequestURI();
+            if (path.startsWith("/events/")) {
+                res.setHeader("Cache-Control","private, no-store");
+                boolean stream=path.equals("/events/stream");
+                if (!stream && !path.equals("/events/tickets")) {
+                    Errors.write(res,404,new Errors.Problem("NOT_FOUND","Rota desconhecida.",null),mapper);
+                    return;
+                }
+                boolean preflight=stream && req.getMethod().equals("OPTIONS");
+                if (!preflight && !req.getMethod().equals(stream?"GET":"POST")) {
+                    Errors.write(res,405,new Errors.Problem("METHOD_NOT_ALLOWED","Método não permitido.",null),mapper);
+                    return;
+                }
+                if (stream) {
+                    res.addHeader("Vary","Origin");
+                    if (!java.util.Collections.list(req.getHeaders("Origin")).equals(List.of(origin)) ||
+                            preflight && !"GET".equals(req.getHeader("Access-Control-Request-Method"))) {
+                        Errors.write(res,403,new Errors.Problem("FORBIDDEN","Origem inválida.",null),mapper);
+                        return;
+                    }
+                    res.setHeader("Access-Control-Allow-Origin",origin);
+                    if (preflight) {
+                        res.setHeader("Access-Control-Allow-Methods","GET");
+                        res.setStatus(204);
+                    } else chain.doFilter(req,res);
+                    return;
+                }
+            }
             if (path.startsWith("/store/") || path.startsWith("/orders") || path.startsWith("/kitchen/")) res.setHeader("Cache-Control", "private, no-store");
             if (!path.equals("/auth/login") && !path.equals("/health")) {
                 Account account;

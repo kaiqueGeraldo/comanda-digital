@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
-record TenantService(JdbcTemplate jdbc, TransactionTemplate tx, OwnerAccounts owners, Audit audit) {
+record TenantService(JdbcTemplate jdbc, TransactionTemplate tx, OwnerAccounts owners, Audit audit, br.com.comanda.shared.EventRegistry registry) {
     record View(UUID id, String name, String displayName, String slug, String timezone, boolean active,
                 long version, Instant createdAt, Instant updatedAt) {
         Map<String,String> fields() {
@@ -129,7 +129,10 @@ record TenantService(JdbcTemplate jdbc, TransactionTemplate tx, OwnerAccounts ow
                     """ + COLUMNS,ROW,active,id);
             var changes = changes(old,next);
             changes.put("active",Map.of("before",old.active,"after",active));
-            if (!active) changes.put("affectedAccounts",owners.revokeAll(id));
+            if (!active) {
+                changes.put("affectedAccounts",owners.revokeAll(id));
+                registry.revokeTenantAfterCommit(id);
+            }
             audit.tenant(actor,id,active ? "TENANT_ACTIVATED" : "TENANT_DEACTIVATED",changes);
             return next;
         });

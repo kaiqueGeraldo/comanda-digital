@@ -16,8 +16,12 @@ export function Cart({
   disabled,
   changed,
   showMenu = true,
+  blocked = false,
+  closed = false,
 }: {
   showMenu?: boolean;
+  blocked?: boolean;
+  closed?: boolean;
   storage: string;
   version: number;
   epoch: number;
@@ -46,7 +50,7 @@ export function Cart({
     update(lines.map((line, i) => (i === index ? { ...line, ...patch } : line)));
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
   const remove = (i: number) => update(lines.filter((_, j) => i !== j));
-  const warning = current.error
+  const warning = closed ? "Comanda sem novos lançamentos" : current.error
     ? "Verifique a conexão"
     : current.fresh && unavailable
       ? "Item indisponível"
@@ -93,6 +97,7 @@ export function Cart({
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
+                  if (blocked || draft.version !== version || priceChange || unavailable || !current.fresh) return;
                   const items = lines.map(({ productId, quantity, expectedUnitPrice, notes }) => ({
                     productId,
                     quantity,
@@ -178,8 +183,12 @@ export function Cart({
                       </button>
                     </div>
                   )}
-                  {draft.version !== version && <p>A comanda mudou. Revise o rascunho antes do envio.</p>}
-                  <button className="primary" disabled={!current.fresh || priceChange || unavailable}>
+                  {closed ? <p>Rascunho preservado. Esta comanda não aceita novos lançamentos.</p> :
+                    draft.version !== version && <>
+                      <p>A comanda mudou. Revise o rascunho antes do envio.</p>
+                      <button type="button" disabled={blocked} onClick={()=>update(lines,version)}>Revisei a comanda</button>
+                    </>}
+                  <button className="primary" disabled={blocked || draft.version !== version || !current.fresh || priceChange || unavailable}>
                     Enviar pedido
                   </button>
                   <button

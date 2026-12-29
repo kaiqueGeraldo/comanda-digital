@@ -80,6 +80,8 @@ it("preserva o rascunho na disputa, usa nova revisão e nova chave apenas depois
   await waitFor(()=>expect(document.activeElement).toBe(alert));
   fireEvent.click(screen.getByText(/Ver carrinho/));
   await screen.findByText(/A comanda mudou. Revise/);
+  expect(screen.getByText("Enviar pedido").matches(":disabled")).toBe(true);
+  fireEvent.click(screen.getByText("Revisei a comanda"));
   expect(sent).toHaveLength(1);
   expect((screen.getByLabelText("Observação") as HTMLInputElement).value).toBe(line.notes);
   expect(JSON.parse(sessionStorage.getItem(draft)!).lines).toEqual([line]);
@@ -125,7 +127,7 @@ it("não restaura dados de outro usuário e avisa antes de limpar a aba",async()
   fireEvent.click(screen.getByText("Sair"));
   await screen.findByText(/pendências locais/);
   expect(api.mock.calls).toHaveLength(2);
-  expect(api.mock.calls.map(call=>(call as unknown[])[0])).toEqual(["/api/orders/tables?page=0","/api/orders/ready-items?page=0"]);
+  expect(api.mock.calls.map(call=>(call as unknown[])[0])).toEqual(["/api/orders/tables?page=0","/api/orders/ready-items?size=1"]);
 });
 
 it("preserva o foco da busca ao atualizar e bloqueia a confirmação que ficou obsoleta",async()=>{

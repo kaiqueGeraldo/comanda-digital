@@ -4,8 +4,13 @@
 .top,.floor-nav {background:var(--surface);padding:6px 12px;border-bottom:1px solid var(--border)}
 .top h1 {font-size:20px;margin-right:12px}
 .top button {color:var(--ink)}
-.sync {margin-left:auto;flex:none}
-.sync span {width:9px;height:9px;border-radius:50%;background:var(--muted)}
+.sync-group {display:flex;margin-left:auto;flex:none}
+.top [role=status] {margin:0;padding:0;background:transparent;color:inherit}
+.top>.sound-status {color:var(--secondary);max-width:13ch;line-height:1.25}
+.top>.sound-status:empty {display:none}
+.cozinha .top>.tabs {order:1}
+@media(min-width:1024px){.cozinha .top>.tabs {order:0}}
+.sync [data-sync] {width:9px;height:9px;border-radius:50%;background:var(--muted)}
 .sync [data-sync=ok] {background:#059669}
 .sync [data-sync=failed] {background:#ef4444}
 .floor-nav {order:1;border-top:1px solid var(--border);padding-bottom:max(6px,env(safe-area-inset-bottom))}
@@ -72,6 +77,7 @@
 .cozinha .top {flex-wrap:wrap}
 .cozinha .tabs [aria-pressed=true],.cozinha .primary {background:white;color:#09090b;border-color:white}
 .cozinha .production {font-size:20px}
+.cozinha .production.new {border-color:#fde68a;box-shadow:inset 0 0 0 2px #fde68a}
 .cozinha .production h3 {font-size:28px}
 .cozinha .production p {background:#fde68a;color:#422006}
 .cozinha .production button {font-size:19px;min-height:60px}

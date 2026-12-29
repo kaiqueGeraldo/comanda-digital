@@ -26,6 +26,7 @@ public class Errors {
     public static final Problem UNAVAILABLE = new Problem("UNAVAILABLE", "Serviço indisponível. Tente novamente.", null);
 
     public static void write(HttpServletResponse response, int status, Problem problem, ObjectMapper mapper) throws IOException {
+        if (response.isCommitted()) return;
         response.setStatus(status);
         response.setContentType("application/json");
         response.setHeader("Cache-Control", "private, no-store");
@@ -55,11 +56,15 @@ public class Errors {
 
     @ExceptionHandler(ApiFailure.class)
     ResponseEntity<Problem> rejected(ApiFailure ex) {
+        if (ex.status==429) return ResponseEntity.status(429).header("Retry-After","5").body(ex.problem);
         return ResponseEntity.status(ex.status).body(ex.problem);
     }
 
     @ExceptionHandler(Exception.class)
-    ResponseEntity<Problem> failure(Exception ex) {
+    ResponseEntity<Problem> failure(Exception ex, jakarta.servlet.http.HttpServletRequest request, HttpServletResponse response) {
+        if (response.isCommitted() || Boolean.TRUE.equals(request.getAttribute("admittedStream")) &&
+                (request.getDispatcherType()==jakarta.servlet.DispatcherType.ASYNC ||
+                 request.getDispatcherType()==jakarta.servlet.DispatcherType.ERROR)) return null;
         return serverFailure(ex);
     }
 
