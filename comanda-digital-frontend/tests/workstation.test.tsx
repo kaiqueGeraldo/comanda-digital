@@ -20,6 +20,32 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();});
 
+it("libera o salão depois de 403 definitivo na verificação de pagamento",async()=>{
+  sessionStorage.removeItem(draft);
+  const key=crypto.randomUUID(),path="/orders/"+id+"/payments";
+  const slot="cd4:"+id+":"+id+":intent:salao:payments:"+key;
+  const body=JSON.stringify({version:1,shiftId:id,method:"PIX",receivedAmount:"1.00"});
+  sessionStorage.setItem(slot,JSON.stringify({key,path,body}));
+  const api=vi.fn(async(url:string)=>{
+    if(url==="/api"+path) return Response.json({code:"FORBIDDEN"},{status:403});
+    if(url.endsWith(id)) return Response.json({orderId:id,number:"123456789",tableLabel:"01",
+      serviceType:"TABLE",status:"OPEN",subtotal:"0.00",version:1,items:[]});
+    return page([]);
+  });
+  vi.stubGlobal("fetch",api);
+  render(<Workstation area="salao" user={user}/>);
+  fireEvent.click(await screen.findByText("Verificar pagamento"));
+  await screen.findByText("Permissão alterada. Confira o pagamento com um responsável antes de cobrar novamente.");
+  expect(api).toHaveBeenCalledWith("/api"+path,expect.objectContaining({body,method:"POST",
+    headers:expect.objectContaining({"Idempotency-Key":key})}));
+  expect(sessionStorage.getItem(slot)).toBeNull();
+  expect(screen.queryByText("Verificar pagamento")).toBeNull();
+  fireEvent.click(screen.getByText("Voltar"));
+  fireEvent.click(screen.getByRole("button",{name:"Balcão"}));
+  fireEvent.click(screen.getByText("Novo balcão"));
+  expect(screen.getByRole("dialog",{name:"Novo balcão"})).toBeTruthy();
+});
+
 async function submit() {
   if(!screen.queryByText("Enviar pedido"))fireEvent.click(await screen.findByText(/Ver carrinho/));
   await waitFor(()=>expect((screen.getByText("Enviar pedido") as HTMLButtonElement).disabled).toBe(false),{timeout:4000});

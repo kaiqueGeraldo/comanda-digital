@@ -7,12 +7,13 @@ type Item={itemType:string;pizza?:import("./pizza").Composition;itemId:string;pr
   destination:string;productionStatus:string;version:number};
 export type Card=Ticket & Item;
 export type Summary=Ticket & {subtotal:string;status:string;version:number};
-export type Detail=Summary & {items:(Item & {unitPrice:string;totalPrice:string})[]};
+export type Detail=Summary & {serviceFeeApplied:boolean|null;serviceFeePercentage:string|null;serviceFeeAmount:string;total:string;paidAmount:string;remainingBalance:string;canReceive:boolean;activeShiftId:string|null;payments:Payment[];items:(Item & {unitPrice:string;totalPrice:string})[]};
 export type Table={tableId:string;label:string;capacity:number;state:string;orderId:string|null;number:string|null};
 export type Product={id:string;categoryId:string;name:string;type:"SIMPLE"|"PIZZA";price?:string;destination:string};
 export type Line={pizza?:import("./pizza").Choice;composition?:import("./pizza").Composition;productId:string;name:string;expectedUnitPrice:string;quantity:number;notes?:string};
 export type Intent={key:string;path:string;body:string};
-export type Receipt={number:string;receivedAmount:string;method:string;confirmedAt:string};
+export type Receipt=Payment & {number:string};
+export type Payment={paymentId:string;shiftId:string|null;changeAmount:string;appliedAmount:string;receivedAmount:string;method:string;confirmedAt:string};
 export const methods:Record<string,string>={CASH:"Dinheiro",PIX:"Pix",CREDIT_CARD:"Cartão de crédito",DEBIT_CARD:"Cartão de débito"};
 export const labels:Record<string,string>={OPEN:"Aberta",CLOSING:"Fechando",CLOSED:"Paga",CANCELLED:"Encerrada",
   PENDING:"Na fila",IN_PROGRESS:"Em preparo",READY:"Pronto",DELIVERED:"Entregue",FREE:"Livre",OCCUPIED:"Ocupada"};

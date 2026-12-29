@@ -37,7 +37,7 @@ beforeEach(()=>{
     if(path.endsWith("/tickets")) return reject?new Response(null,{status:reject}):
       Response.json({ticket:crypto.randomUUID(),streamUrl:"https://api.example.test/events/stream"},{status:201});
     if(block) await block;
-    if(path.endsWith(id)) return Response.json({...summary,version,items:[item]});
+    if(path.endsWith(id)) return Response.json({...summary,version,items:[item],canReceive:true,activeShiftId:id,payments:[],serviceFeePercentage:"10.00"});
     return Response.json({items:path.startsWith("/api/kitchen")?[item]:path.startsWith("/api/orders?")?[summary]:[],
       page:0,size:100,totalElements:1});
   });
@@ -55,7 +55,9 @@ it("bloqueia em T=0, agrega 150 ms e descarta a leitura em voo",async()=>{
   fireEvent.click(screen.getByText(/Mesa 01/));
   await tick();
   fireEvent.click(screen.getByLabelText("Pix"));
-  fireEvent.click(screen.getByText("Receber pagamento"));
+  fireEvent.click(screen.getByLabelText("Sem serviço"));
+  fireEvent.change(screen.getByLabelText("Valor recebido"),{target:{value:"6"}});
+  fireEvent.click(screen.getByText("Quitar comanda"));
   const confirm=screen.getByText("Confirmar");
   expect(confirm.matches(":disabled")).toBe(false);
   paths.length=0;
@@ -177,7 +179,7 @@ it("respeita Retry-After mesmo em online, expira heartbeat e ignora callbacks an
   expect(paths).toEqual([]);
   await tick(1);
   expect(sources[1].close).toHaveBeenCalledOnce();
-  expect(paths).toHaveLength(1);
+  expect(paths.sort()).toEqual(["/api/cash-register/shifts/current","/api/orders?size=100&page=0"]);
 });
 
 it.each([401,403])("para ao receber %i na leitura mesmo com canal saudável",async(status)=>{

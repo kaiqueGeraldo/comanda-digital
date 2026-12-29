@@ -223,7 +223,7 @@ class AdministrationTest extends ApiFixture {
                     jsonb_build_object('batchId',id) from legacy.order_batch
                 """);
         String history="""
-                select to_jsonb(o) as orders,to_jsonb(b) as batches,to_jsonb(p) as payment,to_jsonb(r) as reservation,
+                select to_jsonb(o)-array['service_fee_applied','service_fee_percentage_snapshot','service_fee_amount_snapshot'] as orders,to_jsonb(b) as batches,to_jsonb(p)-array['shift_id','operational_date'] as payment,to_jsonb(r) as reservation,
                   to_jsonb(i)-array['item_type','pizza_size_id','size_name_snapshot','pricing_rule_snapshot',
                     'base_price_snapshot','addons_price_snapshot','flavor_count','option_count'] as item
                 from legacy.customer_order o left join legacy.order_batch b on b.order_id=o.id
@@ -232,8 +232,13 @@ class AdministrationTest extends ApiFixture {
                 """;
         var frozen=sql.queryForList(history);
         var checksums=sql.queryForList("select version,checksum from legacy.flyway_schema_history where version is not null order by version");
+        Flyway.configure().dataSource(dataSource).schemas("legacy").target("5").load().migrate();
+        assertEquals(frozen,sql.queryForList(history));
+        sql.update("update legacy.customer_order set status='CLOSED',closed_by=opened_by,closed_at=opened_at where number='000000001'");
+        assertThrows(org.flywaydb.core.api.FlywayException.class,upgrade::migrate);
+        sql.update("update legacy.customer_order set status='OPEN',closed_by=null,closed_at=null where number='000000001'");
         assertEquals(1,upgrade.migrate().migrationsExecuted);
-        assertEquals(checksums,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version<>'5' order by version"));
+        assertEquals(checksums,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version not in ('5','6') order by version"));
         assertEquals(frozen,sql.queryForList(history));
         assertEquals(24,count("legacy.order_item where item_type='SIMPLE' and base_price_snapshot=6 and addons_price_snapshot=0"));
         assertEquals(0,upgrade.migrate().migrationsExecuted);

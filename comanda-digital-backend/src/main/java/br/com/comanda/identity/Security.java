@@ -88,7 +88,10 @@ class Security {
                             .hasAnyRole("OWNER","MANAGER","WAITER")
                         .requestMatchers(HttpMethod.POST,"/orders/{id}/closing","/orders/{id}/reopen")
                             .hasAnyRole("OWNER","MANAGER","WAITER","CASHIER")
-                        .requestMatchers(HttpMethod.POST,"/orders/{id}/payments").hasAnyRole("OWNER","MANAGER","CASHIER")
+                        .requestMatchers(HttpMethod.POST,"/orders/{id}/payments").hasAnyRole("OWNER","MANAGER","CASHIER","WAITER")
+                        .requestMatchers(HttpMethod.GET,"/cash-register/shifts/{id}").hasAnyRole("OWNER","MANAGER","CASHIER")
+                        .requestMatchers(HttpMethod.POST,"/cash-register/shifts","/cash-register/shifts/{id}/movements",
+                                "/cash-register/shifts/{id}/close").hasAnyRole("OWNER","MANAGER","CASHIER")
                         .requestMatchers(HttpMethod.GET,"/kitchen/items").hasAnyRole("OWNER","MANAGER","KITCHEN")
                         .requestMatchers(HttpMethod.POST,"/kitchen/items/{id}/advance").hasAnyRole("OWNER","MANAGER","KITCHEN")
                         .anyRequest().denyAll())
@@ -152,7 +155,7 @@ class Security {
                     return;
                 }
             }
-            if (path.startsWith("/store/") || path.startsWith("/orders") || path.startsWith("/kitchen/")) res.setHeader("Cache-Control", "private, no-store");
+            if (path.startsWith("/cash-register/") || path.startsWith("/store/") || path.startsWith("/orders") || path.startsWith("/kitchen/")) res.setHeader("Cache-Control", "private, no-store");
             if (!path.equals("/auth/login") && !path.equals("/health")) {
                 Account account;
                 try {

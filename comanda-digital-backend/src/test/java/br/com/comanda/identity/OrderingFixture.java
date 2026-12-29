@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 abstract class OrderingFixture extends StoreFixture {
     String table,cat,coffee,food,waiter,kitchen,cashier;
     UUID waiterId;
+    UUID shift;
     static final String ROOT="/orders";
     static final Map<String,String> COUNTER=Map.of("serviceType","COUNTER","customerLabel","B12");
 
@@ -23,6 +24,11 @@ abstract class OrderingFixture extends StoreFixture {
         waiter=token(waiterId=account(a,"WAITER"));
         kitchen=token(account(a,"KITCHEN"));
         cashier=token(account(a,"CASHIER"));
+        shift=UUID.randomUUID();
+        sql.update("""
+                insert into cash_register_shift(id,tenant_id,opened_by,opened_at,opening_float,operational_date)
+                values(?,?,?,clock_timestamp(),100,current_date)
+                """,shift,a,managerId);
     }
 
     JsonNode send(String actor,String path,Object body,int expected) throws Exception {
@@ -47,8 +53,16 @@ abstract class OrderingFixture extends StoreFixture {
     Map<String,Object> rev(int v) { return Map.of("version",v); }
     Object line(String id,String price,int quantity) { return Map.of("productId",id,"quantity",quantity,"expectedUnitPrice",price); }
     Object batch(int v) { return Map.of("items",List.of(line(coffee,"6.00",2),line(food,"18.00",1)),"version",v); }
-    Object pay(int v) { return Map.of("version",v,"method","PIX","receivedAmount","30.00"); }
-    Object override(int v) { return Map.of("version",v,"method","PIX","receivedAmount","30.00","overridePendingProduction",true,"overrideReason","Viagem"); }
+    Map<String,Object> pay(int v) { return installment(v,"PIX","30.00"); }
+    Map<String,Object> installment(int v,String method,String value) {
+        return new HashMap<>(Map.of("version",v,"method",method,"receivedAmount",value,
+                "shiftId",shift,"applyServiceFee",false,"expectedServiceFeePercentage","10.00"));
+    }
+    Object override(int v) {
+        var payment=pay(v);
+        payment.putAll(Map.of("overridePendingProduction",true,"overrideReason","Viagem"));
+        return payment;
+    }
     String advance(String item) { return "/kitchen/items/"+item+"/advance"; }
     Object stage(int version) { return Map.of("version",version,"productionStatus",version==0?"IN_PROGRESS":"READY"); }
     String code(JsonNode response) { return response.get("code").asString(); }

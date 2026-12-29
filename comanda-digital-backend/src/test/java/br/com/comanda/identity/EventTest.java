@@ -74,7 +74,8 @@ class EventTest extends OrderingFixture {
             assertEquals("",reader.readLine());
             var fields=new HashSet<>(Set.of("eventId","occurredAt","type"));
             if (type.startsWith("TABLE_")) fields.add("tableId");
-            else if (!type.equals("QUEUE_LABEL_CHANGED")) fields.add("orderId");
+            else if (!type.startsWith("SHIFT_") && !type.equals("CHECKOUT_SETTINGS_CHANGED")
+                    && !type.equals("QUEUE_LABEL_CHANGED")) fields.add("orderId");
             if (type.startsWith("ITEM_")) fields.addAll(Set.of("itemId","destination"));
             if (type.equals("ORDER_BATCH_SENT")) {
                 fields.addAll(Set.of("items","batchId"));
@@ -82,6 +83,31 @@ class EventTest extends OrderingFixture {
             }
             assertEquals(fields,change.propertyNames());
         }
+    }
+
+    @Test void financialSignalsStayOutOfProduction() throws Exception {
+        var s=openStream(waiter);
+        var c=openStream(cashier);
+        var k=openStream(kitchen);
+        var all=openStream(manager);
+        String root="/cash-register/shifts",path=root+"/"+shift;
+        var movement=Map.of("type","DEPOSIT","amount","1.00","reason","Reserva");
+        var key=UUID.randomUUID();
+        send(cashier,path+"/movements",movement,201,key);
+        send(cashier,path+"/movements",movement,201,key);
+        var totals=read(path).get("totals");
+        send(owner,path+"/close",Map.of("version",0,"expectedTotals",totals,"countedAmounts",totals.get("expectedAmounts")),200);
+        shift=UUID.fromString(send(owner,root,Map.of("openingFloat","0.00"),201).get("shiftId").asString());
+        call("PUT",SETTINGS,owner,settings("10.00","06:00",0),200);
+        String order=open(true);
+        send(waiter,order+"/batches",batch(0),201);
+        send(waiter,order+"/payments",installment(1,"PIX","1.00"),201);
+        send(waiter,open(false)+"/batches",batch(0),201);
+        expect(k,"ORDER_BATCH_SENT","ORDER_BATCH_SENT");
+        expect(s,"SHIFT_CLOSED","SHIFT_OPENED","CHECKOUT_SETTINGS_CHANGED","ORDER_OPENED","ORDER_BATCH_SENT",
+                "PAYMENT_CONFIRMED","ORDER_OPENED","ORDER_BATCH_SENT");
+        for (var stream:List.of(c,all)) expect(stream,"SHIFT_MOVEMENT_RECORDED","SHIFT_CLOSED","SHIFT_OPENED",
+                "CHECKOUT_SETTINGS_CHANGED","ORDER_OPENED","ORDER_BATCH_SENT","PAYMENT_CONFIRMED","ORDER_OPENED","ORDER_BATCH_SENT");
     }
 
     @Test void contractAndShortJwt() throws Exception {
@@ -299,7 +325,7 @@ class EventTest extends OrderingFixture {
             var temp=owner;
             owner=other;
             other=temp;
-            manager=token(account(a,"MANAGER"));
+            manager=token(managerId=account(a,"MANAGER"));
             menu();
         }
         var s=openStream(waiter);
@@ -332,7 +358,7 @@ class EventTest extends OrderingFixture {
         call("POST",TABLE,other,Map.of("label","99","capacity",2),201);
         expect(isolated,"TABLE_CREATED");
         expect(s,"ORDER_OPENED","ORDER_BATCH_SENT","TABLE_LABEL_CHANGED","BILL_REQUESTED","ORDER_REOPENED",
-                "ORDER_CLOSED","ITEM_STARTED","ITEM_READY","ITEM_DELIVERED","TABLE_DEACTIVATED","TABLE_ACTIVATED",
+                "PAYMENT_CONFIRMED","ORDER_CLOSED","ITEM_STARTED","ITEM_READY","ITEM_DELIVERED","TABLE_DEACTIVATED","TABLE_ACTIVATED",
                 "TABLE_UPDATED","ORDER_OPENED","EMPTY_ORDER_CANCELLED","TABLE_CREATED");
         expect(k,"ORDER_BATCH_SENT","QUEUE_LABEL_CHANGED","ITEM_STARTED","ITEM_READY");
         expect(c,"ORDER_OPENED","ORDER_BATCH_SENT","TABLE_LABEL_CHANGED","BILL_REQUESTED","ORDER_REOPENED",
@@ -368,7 +394,7 @@ class EventTest extends OrderingFixture {
             assertEquals(i%2==0?"KITCHEN":"BAR",line.get("destination").asString());
             assertTrue(ids.add(line.get("itemId").asString()));
         }
-        var payment=Map.of("version",1,"method","PIX","receivedAmount","1650.00");
+        var payment=installment(1,"PIX","1650.00");
         var key=UUID.randomUUID();
         var paid=send(cashier,path+"/payments",payment,201,key);
         assertEquals(paid,send(cashier,path+"/payments",payment,201,key));

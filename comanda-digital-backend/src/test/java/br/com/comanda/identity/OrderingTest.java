@@ -76,6 +76,7 @@ class OrderingTest extends OrderingFixture {
                 """,Integer.class,a));
         sql.update("update user_account set role='CASHIER',auth_version=auth_version+1 where id=?",managerId);
         send(token(managerId),order+"/payments",override(1),403,key);
+        assertEquals("IDEMPOTENCY_CONFLICT",code(send(token(managerId),order+"/payments",pay(1),409,key)));
         String next=open(true);
         assertNotEquals(read(order).get("number"),read(next).get("number"));
         for(var item:read("/kitchen/items").get("items")) {
@@ -98,7 +99,7 @@ class OrderingTest extends OrderingFixture {
                     "\"overridePendingProduction\":null","\"overridePendingProduction\":false,\"overrideReason\":\"a\""))
                 send(cashier,path,json.writeValueAsString(pay(1)).replace("{","{"+extra+","),400);
             send(owner,path,override(1),409);
-            var result=send(cashier,path,Map.of("version",1,"method",method,"receivedAmount","30.00"),201);
+            var result=send(cashier,path,installment(1,method,"30.00"),201);
             assertEquals("0.00",result.get("changeAmount").asString());
             assertEquals("CLOSED",read(order).get("status").asString());
         }
@@ -220,7 +221,7 @@ class OrderingTest extends OrderingFixture {
         String order=open(true);
         String item=send(waiter,order+"/batches",batch(0),201).get("itemIds").get(0).asString();
         assertEquals(1,sql.update("update tenant_settings set allow_waiter_close_order=true where tenant_id=?",a));
-        assertEquals("FORBIDDEN",code(send(waiter,order+"/payments",pay(1),403)));
+        assertEquals("PRODUCTION_PENDING",code(send(waiter,order+"/payments",pay(1),409)));
         UUID pending=account(a,"OWNER");
         sql.update("update user_account set must_change_password=true where id=?",pending);
         var admin=accounts.findByEmail(email).orElseThrow();
@@ -233,7 +234,7 @@ class OrderingTest extends OrderingFixture {
                 var gets=Map.of(ROOT,s||c,order,s||c,ROOT+"/tables",s,ROOT+"/categories",s,ROOT+"/products",s,
                         ROOT+"/ready-items",s,"/kitchen/items",k);
                 var posts=Map.of(ROOT,s,order+"/batches",s,order+"/cancel",s,order+"/closing",s||c,order+"/reopen",s||c,
-                        order+"/payments",c,advance(item),k,ROOT+"/items/"+item+"/deliver",s);
+                        order+"/payments",s||c,advance(item),k,ROOT+"/items/"+item+"/deliver",s);
                 for (var routes:List.of(gets,posts)) for (var entry:routes.entrySet()) {
                     String method=routes==gets?"GET":"POST",path=entry.getKey();
                     call(method,path,null,null,401);

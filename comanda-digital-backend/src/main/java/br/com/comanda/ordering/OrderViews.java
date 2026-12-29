@@ -12,7 +12,7 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-class OrderViews {
+public class OrderViews {
     private final NamedParameterJdbcTemplate db;
     private final tools.jackson.databind.ObjectMapper mapper;
     OrderViews(NamedParameterJdbcTemplate db,tools.jackson.databind.ObjectMapper mapper) { this.db=db; this.mapper=mapper; }
@@ -49,13 +49,11 @@ class OrderViews {
                 """,from);
     }
 
-    @GetMapping("/orders/{id}")
-    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public Object detail(@AuthenticationPrincipal Account actor,@PathVariable String id,@RequestParam MultiValueMap<String,String> query) {
+    public Map<String,Object> consumption(Account actor,String id,MultiValueMap<String,String> query) {
         StoreInput.noQuery(query);
         var page=Listing.parse(db,actor.tenantId(),query);
         page.params().put("id",StoreInput.uuid(id));
-        var order=page.rows(SUMMARY+" from customer_order o"+TABLE+"where o.tenant_id=:tenant and o.id=:id")
+        var order=page.rows(SUMMARY+",o.service_fee_applied as \"serviceFeeApplied\",cast(o.service_fee_percentage_snapshot as text) as \"serviceFeePercentage\",cast(coalesce(o.service_fee_amount_snapshot,0.00) as text) as \"serviceFeeAmount\" from customer_order o"+TABLE+"where o.tenant_id=:tenant and o.id=:id")
                 .stream().findFirst().orElseThrow(ApiFailure::missing);
         var rows=page.rows("""
                 select b.id as "batchId",b.sent_at as "sentAt",i.id as "itemId",i.product_name_snapshot as "productName",

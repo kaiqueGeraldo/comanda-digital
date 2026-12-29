@@ -12,7 +12,7 @@ import static br.com.comanda.tenant.StoreInput.*;
 
 @RestController
 @RequestMapping("/store/settings")
-record Settings(StoreCommands commands) {
+record Settings(StoreCommands commands,org.springframework.context.ApplicationEventPublisher events) {
     record Update(@NotNull String serviceFeePercentage, @NotNull @Pattern(regexp="HIGHEST_PRICE|AVERAGE_PRICE") String pizzaPricingRule,
                   @NotNull Boolean allowWaiterCloseOrder, @NotNull @Pattern(regexp="([01][0-9]|2[0-3]):[0-5][0-9]") String businessDayStart,
                   @NotNull @PositiveOrZero @Max(9007199254740991L) Long version) {}
@@ -51,6 +51,9 @@ record Settings(StoreCommands commands) {
             var after=read(tenant,false);
             commands.event(actor,"TENANT_SETTINGS",tenant,"SETTINGS_UPDATED",row,after,
                     "serviceFeePercentage","pizzaPricingRule","allowWaiterCloseOrder","businessDayStart","version");
+            if (!input.serviceFeePercentage.equals(row.get("serviceFeePercentage"))
+                    || !input.allowWaiterCloseOrder.equals(row.get("allowWaiterCloseOrder")))
+                events.publishEvent(br.com.comanda.shared.Signal.order(tenant,"CHECKOUT_SETTINGS_CHANGED",null));
             return after;
         });
     }

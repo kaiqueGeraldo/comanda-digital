@@ -5,19 +5,34 @@ import { randomUUID } from "node:crypto";
 export async function matrix(api:APIRequestContext,origin:string,role:string) {
   const id=randomUUID(), order="/orders/"+id;
   const s="s",k="k",c="c",both="sc";
+  const shifts="/cash-register/shifts",shift=shifts+"/"+id;
+  const zero="0.00",amounts={CASH:zero,PIX:zero,CREDIT_CARD:zero,DEBIT_CARD:zero};
+  const expectedTotals={paymentCount:0,movementCount:0,depositAmount:zero,withdrawalAmount:zero,
+    cashAppliedAmount:zero,expectedAmounts:amounts};
+  const close={version:0,expectedTotals,countedAmounts:amounts};
   const scope:Record<string,string>={manager:"sck",owner:"sck",waiter:s,kitchen:k,cashier:c,admin:""};
   const routes:[string,string,object?][]=[
     ["/orders",both],[order,both],["/orders/products",s],["/orders/pizzas?ids="+id,s],["/orders/categories",s],["/orders/tables",s],
     ["/orders/ready-items",s],["/kitchen/items",k],["/orders",s,{serviceType:"TABLE",tableId:id}],
     [order+"/closing",both,{version:0}],[order+"/reopen",both,{version:0}],[order+"/cancel",s,{version:0,reason:"Teste"}],
     [order+"/batches",s,{version:0,items:[{productId:id,quantity:1,expectedUnitPrice:"1.00"}]}],
-    [order+"/payments",c,{version:0,receivedAmount:"1.00",method:"PIX"}],
+    [shifts+"/current",c],[shift,c],[shifts,c,{openingFloat:zero}],
+    [shift+"/movements",c,{type:"DEPOSIT",amount:"1.00",reason:"Reserva"}],[shift+"/close",c,close],
+    [order+"/payments",c,{version:0,receivedAmount:"1.00",method:"PIX",shiftId:id}],
     ["/orders/items/"+id+"/deliver",s,{version:2}],["/kitchen/items/"+id+"/advance",k,{version:0,productionStatus:"READY"}],
   ];
   for(const [url,group,data] of routes) {
     const res=await api.fetch("/api"+url,{method:data?"POST":"GET",data,headers:{Origin:origin,"Idempotency-Key":randomUUID()}});
-    expect(res.status(),role+" "+url).toBe([...group].some(g=>scope[role].includes(g))?data||url===order?404:200:403);
+    const allowed=[...group].some(g=>scope[role].includes(g));
+    const success=url===shifts?201:data||url===order||url===shift?404:200;
+    expect(res.status(),role+" "+url).toBe(allowed?success:403);
     expect(res.headers()["cache-control"]).toContain("no-store");
+    if(allowed&&url===shifts) {
+      const {shiftId}=await res.json();
+      const closed=await api.post("/api"+shifts+"/"+shiftId+"/close",{
+        data:close,headers:{Origin:origin,"Idempotency-Key":randomUUID()}});
+      expect(closed.status(),role+" fecha o turno da matriz").toBe(200);
+    }
   }
 }
 
@@ -61,6 +76,7 @@ export async function ordering(browser:Browser,origin:string,password:string,own
     expect((await owner.post("/api/store/tables",{headers,data:{label,capacity:4}})).status()).toBe(201);
   }
   const floor=await session("waiter",360), kitchen=await session("kitchen",820), till=await session("cashier",1280);
+  for(const page of [till,floor,kitchen]) page.setDefaultTimeout(20000);
   const click=(page:Page,name:string)=>page.getByRole("button",{name,exact:true}).click();
   const confirm=(page:Page)=>page.locator("dialog[open]").filter({hasText:"Confirmar"}).getByRole("button",{name:"Confirmar",exact:true}).click();
   const fits=async(page:Page)=>expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
@@ -68,6 +84,38 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   const capture=async(page:Page,name:string)=>{
     await fits(page);
     await page.screenshot({path:test.info().outputPath(name+".png")});
+  };
+  await click(till,"Abrir turno");
+  await till.getByLabel("Fundo de troco").fill("100");
+  await click(till,"Revisar");
+  await confirm(till);
+  await expect(till.getByText(/Turno aberto/)).toBeVisible();
+  const {shift:{shiftId}}=await (await owner.get("/api/cash-register/shifts/current")).json();
+  const {serviceFeePercentage}=await (await owner.get("/api/store/settings")).json();
+  const printBoth=async(title:string)=>{
+    console.log("CD-007 · impressão de "+title);
+    for(const format of ["thermal-80mm","a4-doc"]) {
+      await till.getByLabel("Formato de impressão").selectOption(format);
+      await till.evaluate(()=>{
+        window.print=()=>{
+          const paper=document.querySelector(".paper")!.cloneNode(true);
+          document.body.appendChild(paper);
+        };
+      });
+      const button=till.getByRole("button",{name:"Imprimir "+title});
+      await button.click();
+      await expect(button).toBeFocused();
+      await till.emulateMedia({media:"print"});
+      const paper=till.locator(".paper."+format);
+      await expect(paper).toBeVisible();
+      await expect(paper).toContainText(title,{ignoreCase:true});
+      await expect(till.locator(".top")).toBeHidden();
+      expect(await paper.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+      const pdf=await till.pdf({preferCSSPageSize:true,...(format==="thermal-80mm"?{width:"80mm",height:"250mm"}:{format:"A4"})});
+      expect(pdf.byteLength).toBeGreaterThan(1000);
+      await till.evaluate(()=>document.querySelector(".paper")!.remove());
+      await till.emulateMedia({media:"screen"});
+    }
   };
   const first=floor.getByRole("button",{name:/Mesa 01.*Livre/});
   await expect(first).toBeVisible();
@@ -140,11 +188,13 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await till.getByRole("searchbox").fill("B12");
   await till.getByRole("button",{name:/B12.*13,50/}).click();
   await till.getByRole("radio",{name:"Pix"}).check();
+  await till.getByLabel("Sem serviço").check();
+  await till.getByLabel("Valor recebido").fill("13,50");
   for(const width of [360,820,1280]){
     await till.setViewportSize({width,height:800});
     await capture(till,"caixa-"+width);
   }
-  await click(till,"Receber pagamento");
+  await click(till,"Quitar comanda");
   await till.route("**/payments",async route=>{await route.fetch();await route.abort();},{times:1});
   await confirm(till);
   await expect(till.getByText(/Resultado incerto/)).toBeVisible();
@@ -166,7 +216,7 @@ export async function ordering(browser:Browser,origin:string,password:string,own
     page.on("request",r=>{
       const path=new URL(r.url()).pathname;
       if(page===kitchen && path==="/api/events/tickets") attempts++;
-      if(r.method()==="GET" && /^\/api\/(orders|kitchen)/.test(path)) {
+      if(r.method()==="GET" && /^\/api\/(orders|kitchen|cash-register)/.test(path)) {
         reads++;
         if(page===kitchen) { kitchenReads++; readTimes.push(Date.now()); }
       }
@@ -243,6 +293,12 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   }
   await till.locator(".summary").click();
   await till.getByRole("radio",{name:"Pix"}).check();
+  await till.getByLabel("Sem serviço").check();
+  await till.getByLabel("Valor recebido").fill("156");
+  await click(till,"Dividir saldo");
+  await till.getByLabel("Pessoas").fill("3");
+  await printBoth("pré-conta");
+  await expect(till.getByLabel("Valor recebido")).toHaveValue("156");
   await click(floor,"Voltar");
   for (const n of [1,2]) {
     await kitchen.getByRole("button",{name:"Iniciar preparo"}).first().click();
@@ -257,7 +313,7 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await click(floor,"Mesas");
   await floor.getByRole("button",{name:/Mesa 01.*Ocupada/}).click();
   await click(floor,"Comanda");
-  await click(till,"Receber pagamento");
+  await click(till,"Quitar comanda");
   await click(floor,"Solicitar conta");
   await confirm(floor);
   const modal=till.getByRole("dialog");
@@ -266,7 +322,7 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await till.keyboard.press("Escape");
   await expect(till.getByText("Reabrir comanda")).toBeVisible(fast);
   await click(floor,"Voltar");
-  await click(till,"Receber pagamento");
+  await click(till,"Quitar comanda");
   await confirm(till);
   await expect(first).toBeVisible(fast);
 
@@ -291,7 +347,7 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await expect(floor.getByText("Revisei a comanda")).toBeVisible(fast);
   await expect(notes).toBeFocused();
   expect(await notes.evaluate(el=>(el as HTMLInputElement).selectionStart)).toBe(7);
-  await command("/"+counter.orderId+"/payments",{version:1,method:"PIX",receivedAmount:"72.00"});
+  await command("/"+counter.orderId+"/payments",{version:1,method:"PIX",receivedAmount:"72.00",shiftId,applyServiceFee:false,expectedServiceFeePercentage:serviceFeePercentage});
   await expect(floor.getByText(/Rascunho preservado/)).toBeVisible(fast);
   await expect(notes).toHaveValue("Sem gelo");
   await expect(floor.getByText("Enviar pedido")).toBeDisabled();
@@ -316,6 +372,63 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await expect(kitchen.getByText(/SSE-05/)).toBeVisible();
   await expect(kitchen.locator(".production.new")).toHaveCount(0);
   expect(await kitchen.evaluate(()=>Reflect.get(window,"pulses")())).toBe(1);
+  await click(till,"Voltar");
+  const manager=await session("manager",360);
+  manager.setDefaultTimeout(20000);
+  console.log("CD-007 · recebimento misto");
+  await manager.goto("/caixa");
+  const settings=await (await owner.get("/api/store/settings")).json();
+  const {pizzaPricingRule,businessDayStart,version}=settings;
+  expect((await owner.put("/api/store/settings",{headers,data:{pizzaPricingRule,businessDayStart,version,
+    serviceFeePercentage:"10.00",allowWaiterCloseOrder:true}})).status()).toBe(200);
+  const mixed=await command("",{serviceType:"COUNTER",customerLabel:"Misto"});
+  await command("/"+mixed.orderId+"/batches",{version:0,items:[{productId:pizza,quantity:1,expectedUnitPrice:"72.00",
+    pizza:{sizeId,flavorIds,crustId,addonIds,expectedPricingRule:"HIGHEST_PRICE"}}]});
+  await floor.goto("/salao");
+  await click(floor,"Balcão");
+  await floor.getByRole("button",{name:/Misto/}).click({timeout:15000});
+  await click(floor,"Comanda");
+  await click(floor,"Receber");
+  const sheet=floor.getByRole("dialog");
+  await sheet.getByLabel("Com serviço").check();
+  await sheet.getByLabel("Pix").check();
+  await sheet.getByLabel("Valor recebido").fill("60");
+  await expect(sheet.getByText(/Sangria|Fechar com preparo/)).toHaveCount(0);
+  await fits(floor);
+  await click(floor,"Registrar parcial");
+  await confirm(floor);
+  await expect(floor.getByText(/Saldo restante.*19,20/)).toBeVisible();
+  await expect(kitchen.locator("body")).not.toContainText(/R\$|subtotal|serviço/i);
+  for(const width of [360,820,1280]){
+    await manager.setViewportSize({width,height:880});
+    await expect(manager.getByText(/Turno aberto/)).toBeVisible();
+    await fits(manager);
+  }
+  await manager.getByRole("button",{name:/Misto/}).click({timeout:15000});
+  await manager.getByLabel("Dinheiro",{exact:true}).check();
+  await manager.getByLabel("Valor recebido").fill("20");
+  await click(manager,"Quitar comanda");
+  await confirm(manager);
+  await expect(manager.getByText(/Troco R\$ 0,80/)).toBeVisible();
+  await click(manager,"Voltar");
+  await click(till,"Conferir e fechar");
+  console.log("CD-007 · conferência concorrente");
+  await expect(till.getByLabel(/Contado em/)).toHaveCount(4);
+  for(const field of await till.getByLabel(/Contado em/).all()) await field.fill("0");
+  await click(manager,"Suprimento");
+  await manager.getByLabel("Valor",{exact:true}).fill("20");
+  await manager.getByLabel("Motivo",{exact:true}).fill("Reserva");
+  await click(manager,"Revisar");
+  await confirm(manager);
+  await expect(till.getByText(/Lançamentos alterados/)).toBeVisible(fast);
+  await expect(till.getByLabel("Contado em Dinheiro")).toHaveValue("0");
+  await click(till,"Revisei os lançamentos");
+  await manager.context().close();
+  await click(till,"Fechar turno");
+  await confirm(till);
+  await expect(till.getByRole("button",{name:"Imprimir conferência de turno"})).toBeVisible();
+  await printBoth("conferência de turno");
+  await till.keyboard.press("Escape");
   const team=await (await owner.get("/api/store/team")).json();
   const cook=team.items.find((row:{role:string})=>row.role==="KITCHEN");
   expect((await owner.patch("/api/store/team/"+cook.id+"/status",{headers,data:{active:false,version:cook.version}})).status()).toBe(200);

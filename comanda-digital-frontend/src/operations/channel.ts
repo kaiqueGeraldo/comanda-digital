@@ -16,7 +16,8 @@ function parse(raw: string): Change {
   const line = (l: Line) => canonical.test(l.itemId) && ["BAR","KITCHEN"].includes(l.destination);
   const type = data.type;
   const valid = tables.includes(type) ? canonical.test(data.tableId)
-    : type === "QUEUE_LABEL_CHANGED" || (canonical.test(data.orderId) && (
+    : ["SHIFT_OPENED","SHIFT_CLOSED","SHIFT_MOVEMENT_RECORDED","CHECKOUT_SETTINGS_CHANGED"].includes(type) ?
+      Object.keys(data).length===3 : type === "QUEUE_LABEL_CHANGED" || (canonical.test(data.orderId) && (
       orders.includes(type) || type === "PAYMENT_CONFIRMED" || (items.includes(type) && line(data)) ||
       (type === "ORDER_BATCH_SENT" && canonical.test(data.batchId) && Array.isArray(data.items) &&
        data.items.length > 0 && data.items.length <= 50 && data.items.every(line))));
@@ -34,7 +35,10 @@ export function affects(path: string, change: Change) {
   }
   if (path.startsWith("/orders/ready-items"))
     return ["ITEM_READY","ITEM_DELIVERED"].includes(type) || (type === "TABLE_LABEL_CHANGED" && !path.endsWith("?size=1"));
-  if (path.startsWith("/orders/tables")) return tables.includes(type) || orders.includes(type);
+  if (path.startsWith("/cash-register/")) return ["SHIFT_OPENED","SHIFT_CLOSED"].includes(type) ||
+    (!path.endsWith("/current") && ["SHIFT_MOVEMENT_RECORDED","PAYMENT_CONFIRMED"].includes(type));
+  if (["SHIFT_OPENED","SHIFT_CLOSED","CHECKOUT_SETTINGS_CHANGED"].includes(type)) return canonical.test(path.split("/")[2]);
+  if (path.startsWith("/orders/tables")) return tables.includes(type) || orders.includes(type) || type==="PAYMENT_CONFIRMED";
   if (type === "TABLE_LABEL_CHANGED") return true;
   if (path.split("?")[0] === "/orders") return orders.includes(type) || ["ORDER_BATCH_SENT","PAYMENT_CONFIRMED"].includes(type);
   return !!orderId && path === "/orders/" + orderId;

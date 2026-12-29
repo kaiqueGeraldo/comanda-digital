@@ -45,6 +45,7 @@ function Settings({revision,owner,open}: Props) {
       <dt>Preço da pizza</dt><dd>{rules[row.pizzaPricingRule!]}</dd>
       <dt>Permitir que o garçom receba e feche a comanda</dt><dd>{row.allowWaiterCloseOrder?"Sim":"Não"}</dd>
       <dt>Início do dia operacional</dt><dd>{row.businessDayStart}</dd>
+      <dt>Vigência</dt><dd>A primeira parcela fixa o serviço. A autorização do garçom vale a cada recebimento. Alterações do corte afetam somente novos lançamentos.</dd>
     </dl>
 
   </>;

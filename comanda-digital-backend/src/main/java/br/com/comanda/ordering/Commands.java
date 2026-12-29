@@ -18,19 +18,24 @@ public record Commands(StoreCommands store, Idempotency keys) {
 
     public Object run(Account actor,String operation,UUID target,Idempotency.Request<?> request,int status,
                       Function<Context,?> work) {
+        return run(actor,operation,target,request,status,work,()->{});
+    }
+
+    public Object run(Account actor,String operation,UUID target,Idempotency.Request<?> request,int status,
+                      Function<Context,?> work,Runnable replay) {
         var reservation=keys.prepare(actor.tenantId(),actor.id(),operation,target,request);
         var ctx=new Context(actor.tenantId(),new Audit.Command(actor.id(),actor.role(),UUID.randomUUID()));
         try {
             return store.write(actor,null,() -> {
                 actor.checkExpiry();
-                return keys.execute(reservation,actor::checkExpiry,status,() -> work.apply(ctx));
+                return keys.execute(reservation,actor::checkExpiry,status,() -> work.apply(ctx),replay);
             },true);
         } catch (DataIntegrityViolationException e) {
             if (e.getMostSpecificCause() instanceof PSQLException pg && "23505".equals(pg.getSQLState())
                     && pg.getServerErrorMessage()!=null) {
                 String name=pg.getServerErrorMessage().getConstraint();
                 if ("uq_active_table_order".equals(name)) throw Orders.alreadyOpen();
-                if ("uq_payment_single_order".equals(name)) throw invalidState();
+                if ("uq_open_shift".equals(name)) throw new ApiFailure(409,"SHIFT_ALREADY_OPEN","Já existe um turno aberto.");
             }
             throw e;
         }

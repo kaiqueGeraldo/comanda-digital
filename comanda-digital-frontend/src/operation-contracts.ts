@@ -34,6 +34,10 @@ const collections=new Map([["/orders/pizzas","pizzas"],["/orders","orders"],["/o
   ["/orders/tables","tables"],["/orders/ready-items","ready-items"],["/kitchen/items","kitchen"]]);
 const order=new RegExp("^/orders/"+uuid+"(?:/(closing|reopen|cancel|batches|payments))?$");
 export function operation(path:string,verb:string) {
+  if(path==="/cash-register/shifts") return {name:"openShift",methods:["POST"]};
+  if(path==="/cash-register/shifts/current") return {name:"current",methods:["GET"]};
+  const shift=new RegExp("^/cash-register/shifts/"+uuid+"(?:/(movements|close))?$").exec(path);
+  if(shift) return shift[1]?{name:shift[1],methods:["POST"]}:{name:"report",methods:["GET"]};
   const collection=collections.get(path);
   if(collection==="orders" && verb==="POST") return {name:"open",methods:["POST"]};
   if(collection) return {name:collection,methods:["GET"]};
@@ -89,14 +93,48 @@ function line(row:unknown) {
   return exact(row,rules);
 }
 
+const positive:Rule=v=>money(v)&&v!=="0.00";
+const rate=matches(/^(?:(?:0|[1-9]\d?)\.\d{2}|100\.00)$/);
+const bool:Rule=v=>typeof v==="boolean";
+const date=matches(/^\d{4}-\d{2}-\d{2}$/);
+const instant=matches(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/);
+const large=matches(/^(0|[1-9]\d{0,18})\.\d{2}$/);
+const counted=matches(/^(0|[1-9]\d{0,27})\.\d{2}$/);
+const gross=matches(/^(0|[1-9]\d{0,28})\.\d{2}$/);
+const signed=matches(/^(?!-0\.00$)-?(0|[1-9]\d{0,28})\.\d{2}$/);
+const expectedAmounts:Rule=v=>exact(v,{CASH:signed,PIX:gross,CREDIT_CARD:gross,DEBIT_CARD:gross});
+const countedAmounts:Rule=v=>exact(v,{CASH:counted,PIX:counted,CREDIT_CARD:counted,DEBIT_CARD:counted});
+const totals:Rule=v=>exact(v,{paymentCount:integer,movementCount:integer,depositAmount:gross,withdrawalAmount:gross,
+  cashAppliedAmount:gross,expectedAmounts});
+const movement={type:matches(/^(DEPOSIT|WITHDRAWAL)$/),amount:positive,reason:text(250)};
+const shift=(closed:boolean):Rule=>v=>exact(v,{shiftId:id,status:s=>s===(closed?"CLOSED":"OPEN"),openedBy:id,
+  openedAt:instant,openingFloat:money,operationalDate:date,closedBy:closed?id:x=>x===null,closedAt:closed?instant:x=>x===null,version});
+const report=(closed:boolean):Rule=>v=>exact(v,{shift:shift(closed),totals,reconciliation:rows=>Array.isArray(rows)&&
+  rows.length===(closed?4:0)&&rows.every((row,i)=>exact(row,{method:m=>m===["CASH","PIX","CREDIT_CARD","DEBIT_CARD"][i],
+    expectedAmount:i===0?signed:gross,countedAmount:counted,differenceAmount:signed}))});
+const payment={paymentId:id,paymentStatus:matches(/^CONFIRMED$/),method,receivedAmount:positive,appliedAmount:positive,
+  changeAmount:money,confirmedAt:instant,receivedBy:id,shiftId:id,operationalDate:date};
+const balance={serviceFeeApplied:bool,serviceFeePercentage:rate,serviceFeeAmount:money,total:large,paidAmount:large,remainingBalance:large};
+const financial={...balance,serviceFeeApplied:nullable(bool),serviceFeePercentage:nullable(rate),activeShiftId:nullable(id),canReceive:bool,
+  payments:(v:unknown)=>Array.isArray(v)&&v.every(p=>exact(p,p.shiftId===null?
+    {...payment,shiftId:x=>x===null,operationalDate:x=>x===null}:payment))};
+
 export function operationBody(name:string,input:unknown) {
   const data=input as Record<string,unknown>;
   switch(name) {
+    case "openShift":return exact(data,{openingFloat:money});
+    case "movements":return exact(data,movement);
+    case "close":return exact(data,{version,expectedTotals:totals,countedAmounts});
     case "open":return data.serviceType==="TABLE"?exact(data,{serviceType,tableId:id}):exact(data,{serviceType,customerLabel:text(80)});
     case "batches":return exact(data,{version,items:v=>Array.isArray(v)&&v.length>=1&&v.length<=50&&v.every(line)});
     case "cancel":return exact(data,{version,reason:text(250)});
     case "payments":{
       const rules:Rules={version,method,receivedAmount:money};
+      if("shiftId" in data) {
+        Object.assign(rules,{shiftId:id,receivedAmount:positive});
+        if("applyServiceFee" in data || "expectedServiceFeePercentage" in data)
+          Object.assign(rules,{applyServiceFee:bool,expectedServiceFeePercentage:rate});
+      }
       if("overrideReason" in data || "overridePendingProduction" in data)
         Object.assign(rules,{overrideReason:text(250),overridePendingProduction:(v:unknown)=>v===true});
       return exact(data,rules);
@@ -121,14 +159,25 @@ const outputs:Record<string,Rules>={
   payments:{...orderState,paymentId:id,paymentStatus:matches(/^CONFIRMED$/),method,receivedAmount:money,
     appliedAmount:money,changeAmount:money,confirmedAt:string},
 };
-export function operationResult(name:string,data:unknown,http:number) {
-  if(http!==(["open","batches","payments"].includes(name)?201:200)) throw new Error();
+export function operationResult(name:string,data:unknown,http:number,legacy=false) {
+  if(http!==(["open","batches","payments","openShift","movements"].includes(name)?201:200)) throw new Error();
+  const finance:Record<string,Rule>={
+    openShift:shift(false),current:v=>exact(v,{shift:nullable(shift(false)),lastClosedShiftId:nullable(id)}),
+    report:v=>report((v as {shift:{status:string}}).shift.status==="CLOSED")(v),close:report(true),
+    movements:v=>exact(v,{...movement,movementId:id,shiftId:id,createdBy:id,occurredAt:instant,operationalDate:date}),
+    payments:v=>exact(v,legacy?outputs.payments:{...orderState,...payment,...balance,subtotal:money}),
+  };
+  if(finance[name]) {
+    if(!finance[name](data)) throw new Error();
+    return data;
+  }
+  if(name==="detail"&&!exact(data,{...summary,...financial,items:Array.isArray})) throw new Error();
   if(name==="pizzas"){
     if(!exact(data,configuration)) throw new Error();
     return data;
   }
   if(name!=="detail"&&!filters[name]) return project(data,outputs[name]);
-  const result=project(data,{...(name==="detail"?summary:{page:integer,size:integer,totalElements:integer}),items:Array.isArray});
+  const result=project(data,{...(name==="detail"?{...summary,...financial}:{page:integer,size:integer,totalElements:integer}),items:Array.isArray});
   if(!Array.isArray(result.items)) throw new Error();
   const rules=name==="detail"?{...item,unitPrice:price,totalPrice:money}:outputs[name];
   return {...result,items:result.items.map(row=>{

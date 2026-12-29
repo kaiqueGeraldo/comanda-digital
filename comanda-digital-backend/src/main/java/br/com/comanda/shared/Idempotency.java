@@ -66,6 +66,10 @@ public record Idempotency(JdbcTemplate jdbc, ObjectMapper mapper) {
     }
 
     public ResponseEntity<JsonNode> execute(Reservation r, Runnable authorize, int status, Supplier<?> work) {
+        return execute(r,authorize,status,work,()->{});
+    }
+
+    public ResponseEntity<JsonNode> execute(Reservation r,Runnable authorize,int status,Supplier<?> work,Runnable replay) {
         UUID id=UUID.randomUUID();
         int inserted=jdbc.update("""
                 insert into idempotency_record(id,tenant_id,actor_id,operation,idempotency_key,request_hash)
@@ -73,6 +77,8 @@ public record Idempotency(JdbcTemplate jdbc, ObjectMapper mapper) {
                 """,id,r.tenant,r.actor,r.operation,r.key,r.hash);
         authorize.run();
         if (inserted==0) {
+            replay.run();
+            authorize.run();
             var row=jdbc.queryForMap("""
                     select request_hash,response_status,response_body::text from idempotency_record
                     where tenant_id=? and actor_id=? and operation=? and idempotency_key=?
@@ -82,6 +88,7 @@ public record Idempotency(JdbcTemplate jdbc, ObjectMapper mapper) {
             return ResponseEntity.status((int)row.get("response_status")).body(mapper.readTree((String)row.get("response_body")));
         }
         String json=mapper.writeValueAsString(Objects.requireNonNull(work.get()));
+        authorize.run();
         if (jdbc.update("update idempotency_record set response_status=?,response_body=?::jsonb where tenant_id=? and id=?",
                 status,json,r.tenant,id)!=1) throw new IllegalStateException();
         return ResponseEntity.status(status).body(mapper.readTree(json));

@@ -147,6 +147,7 @@ export function Editor({action,owner,finish}:{action:Action; owner:boolean; fini
         <div className={confirm?"hidden":""}>
         <fieldset disabled={busy || reload}>
           {resource==="settings" ? <>
+            <p>O primeiro pagamento fixa o percentual e a escolha de serviço. A permissão vale para as próximas operações do garçom. O novo corte só afeta lançamentos futuros.</p>
             {field("serviceFeePercentage","Taxa de serviço (%)",localized(row?.serviceFeePercentage))}
             {field("pizzaPricingRule","Preço da pizza",row?.pizzaPricingRule,rules)}
             {field("allowWaiterCloseOrder","Permitir que o garçom receba e feche a comanda",String(row?.allowWaiterCloseOrder),{false:"Não",true:"Sim"})}

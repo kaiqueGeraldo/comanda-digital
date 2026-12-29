@@ -13,6 +13,7 @@ import { destinations } from "../app/gestao/model";
 import { Channel, ChannelContext } from "./channel";
 import { useAlerts } from "./alerts";
 import { Tabs, useView } from "./live";
+import { Register, Reconciliation, shifts, type Current, type Report } from "./register";
 import { Consumption } from "./detail";
 import {
   identify,
@@ -34,7 +35,7 @@ import {
 
 const titles = { salao: "Salão", cozinha: "Cozinha", caixa: "Caixa" };
 export type Act = (action: string, body: object, title: string) => void;
-type Confirmation = { path: string; body: object; title: string; snapshot?: string };
+type Confirmation = { path: string; body: object; title: string; snapshot?: string; register?:string };
 
 export function Workstation({ area, user }: { area: Area; user: Identity }) {
   return <Connected key={[area,user.id,user.tenantId,user.role].join(":")} area={area} user={user} />;
@@ -81,6 +82,13 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
     ready = tab === "ready";
   const alerts = useAlerts(kitchen,filter);
   const detail = useView<Detail>(selected ? "/orders/" + selected : "", epoch);
+  const [reportId,setReportId]=useState("");
+  const [movement,setMovement]=useState("");
+  const current=useView<Current>(checkout?shifts+"/current":"",epoch);
+  const report=useView<Report>(checkout&&reportId?shifts+"/"+reportId:"",epoch);
+  const registerSnapshot=JSON.stringify(reportId?report.data:current.data);
+  const registerFresh=reportId?report.fresh:current.fresh;
+  function review(path:string,body:object,title:string) { confirm({path,body,title,register:registerSnapshot}); }
   const disabled = !!pending || busy || !hydrated;
   const snapshot = useMemo(() => JSON.stringify(detail.data), [detail.data]);
   useEffect(() => {
@@ -144,7 +152,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
       setError("Confira os dados da operação.");
       return;
     }
-    const storage = slot + op.name;
+    const storage = slot + op.name + ":" + key;
     lock.current = true;
     setSuccess("");
     setError("");
@@ -170,9 +178,13 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
         window.location.replace("/login");
         return;
       }
-      if (!save(storage)) setUnsafe(true);
+      if (!save(storage) || !save(slot + op.name)) setUnsafe(true);
       setPending(undefined);
       refresh((n) => n + 1);
+      if (response.status === 403 && op.name === "payments" && pending) {
+        setError("Permissão alterada. Confira o pagamento com um responsável antes de cobrar novamente.");
+        return;
+      }
       const target = path.split("/")[2];
       if (!response.ok) {
         if (op.name === "batches") select(target);
@@ -192,10 +204,13 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
       }
       if (op.name === "payments") {
         setReceipt(data);
-        select("");
+        select(data.status==="CLOSED"?"":target);
       }
+      if(op.name==="movements"||op.name==="openShift") setMovement(key);
+      if(op.name==="close") setReportId(data.shift.shiftId);
       if (op.name === "cancel") select("");
     } catch {
+      if(op.name==="close") setReportId("");
       setError("Resultado incerto. Verifique com a mesma chave antes de continuar.");
     } finally {
       lock.current = false;
@@ -235,13 +250,13 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
         : ready ? "/orders/ready-items?page=" + page : "/orders/ready-items?size=1",
     epoch,
   );
-  const changedSnapshot = !!confirmation?.snapshot && (confirmation.snapshot !== snapshot || !!detail.error ||
+  const changedSnapshot = (!!confirmation?.register && confirmation.register!==registerSnapshot) || !!confirmation?.snapshot && (confirmation.snapshot !== snapshot || !!detail.error ||
     (checkout && (!!orders.error || !orders.data?.items.some(row=>row.orderId===selected))));
   const [rejected, reject] = useState<Confirmation>();
   if (changedSnapshot && rejected !== confirmation) reject(confirmation);
   const stale = changedSnapshot || (!!confirmation && rejected === confirmation);
-  const outdated = !!confirmation?.snapshot && (stale || !detail.fresh || (checkout && !orders.fresh));
-  const views = [list, orders, queue, detail];
+  const outdated = (!!confirmation?.register && (!registerFresh || stale)) || !!confirmation?.snapshot && (stale || !detail.fresh || (checkout && !orders.fresh));
+  const views = [list, orders, queue, detail,current,report];
   const times = views.flatMap((view) => (view.time ? [view.time] : []));
   const term = search.trim().toLowerCase();
   const rows = orders.data?.items.filter(
@@ -301,7 +316,8 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
         <div ref={pendingRef} tabIndex={-1} className="row pending">
           <strong>Aguardando confirmação</strong>
           <button disabled={busy} onClick={() => execute(pending)}>
-            {pending.path.endsWith("/payments") ? "Verificar pagamento" : "Verificar envio"}
+            {pending.path.endsWith("/payments") ? "Verificar pagamento" : pending.path.endsWith("/close")?"Verificar fechamento":
+              pending.path.endsWith("/movements")?"Verificar movimento":pending.path===shifts?"Verificar abertura":"Verificar envio"}
           </button>
         </div>
       )}
@@ -346,6 +362,9 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
           )}
           {checkout && (
             <>
+              {current.notice}
+              {current.data&&<Register key={movement+current.data.shift?.shiftId} current={current.data} select={setReportId}
+                disabled={disabled||!current.fresh} confirm={review}/>}
               <Tabs
                 value={filter}
                 change={changeFilter}
@@ -466,7 +485,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
                   <strong>{identify(row)}</strong>
                   <span className="row">
                     <Badge state={row.status}>{labels[row.status]}</Badge>
-                    {money(row.subtotal)}
+                    Subtotal {money(row.subtotal)}
                   </span>
                 </button>
               ))
@@ -533,7 +552,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
             {detail.data && (
               <Consumption
                 key={selected + ":" + cartGeneration}
-                order={detail.data}
+                order={detail.data} store={user.tenantName??''} paid={receipt?.paymentId??''}
                 checkout={checkout}
                 manager={manager}
                 disabled={disabled}
@@ -552,6 +571,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
             <strong>
               {methods[receipt.method]} · {money(receipt.receivedAmount)}
             </strong>
+            <p>Aplicado {money(receipt.appliedAmount)} · Troco {money(receipt.changeAmount)}</p>
             <p>{new Date(receipt.confirmedAt).toLocaleString("pt-BR")}</p>
             <button onClick={() => setReceipt(undefined)}>Voltar</button>
           </Card>
@@ -559,9 +579,15 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
           checkout && <EmptyState>Selecione uma comanda para conferir o consumo.</EmptyState>
         )}
       </div>
+      {reportId&&<Modal title="Conferência de turno" closeButton dismiss={()=>setReportId("")}>
+        {error&&<p role="alert">{error}</p>}
+        {report.notice}
+        {report.data&&<Reconciliation key={reportId} report={report.data} store={user.tenantName??""} disabled={disabled}
+          fresh={report.fresh} confirm={review}/>}
+      </Modal>}
       {confirmation && (
         <Modal title={confirmation.title} dismiss={() => confirm(undefined)}>
-          {outdated && <p role="alert">{stale ? "A comanda mudou. Volte e confira os dados." : "Conferindo a comanda…"}</p>}
+          {outdated && <p role="alert">{confirmation.register?"Confira novamente os dados do turno.":stale ? "A comanda mudou. Volte e confira os dados." : "Conferindo a comanda…"}</p>}
           <div className="actions">
             <button onClick={() => confirm(undefined)}>Voltar</button>
             <Button

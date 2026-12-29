@@ -20,6 +20,43 @@ function request(path:string,body?:string,key=id,source=origin,type="application
     Authorization:"Bearer forged","X-Tenant-Id":id,"Content-Type":type,...(key?{"Idempotency-Key":key}:{})}}));
 }
 
+it("protege os cinco caminhos de turno antes de encaminhar ao Spring",async()=>{
+  const shifts="/cash-register/shifts",shift=shifts+"/"+id;
+  const zero="0.00",amounts={CASH:zero,PIX:zero,CREDIT_CARD:zero,DEBIT_CARD:zero};
+  const expectedTotals={paymentCount:0,movementCount:0,depositAmount:zero,withdrawalAmount:zero,
+    cashAppliedAmount:zero,expectedAmounts:amounts};
+  const posts:[string,object][]=[[shifts,{openingFloat:zero}],
+    [shift+"/movements",{type:"DEPOSIT",amount:"1.00",reason:"Reserva"}],
+    [shift+"/close",{version:0,expectedTotals,countedAmounts:amounts}]];
+  for(const [path,input] of posts) {
+    const body=JSON.stringify(input);
+    expect((await request(path)).status).toBe(405);
+    expect((await request(path,body,id,"https://outra.example")).status).toBe(403);
+    for(const key of ["",id+","+id,"inválida"]) expect((await request(path,body,key)).status).toBe(400);
+    expect((await request(path,body,id,origin,"text/plain")).status).toBe(415);
+    expect((await request(path,body.padEnd(131073))).status).toBe(413);
+  }
+  for(const path of [shift,shifts+"/current"]) {
+    expect((await request(path,"{}")).status).toBe(405);
+    expect((await request(path+"?tenantId="+id)).status).toBe(400);
+  }
+  for(const path of [shifts+"/invalid",shifts+"/current/close",shift+"/extra"])
+    expect((await request(path)).status).toBe(404);
+  expect(api).not.toHaveBeenCalled();
+  api.mockImplementation(async()=>Response.json({code:"NOT_FOUND",message:"privado"},{status:404}));
+  for(const [path,input] of posts) {
+    const body=JSON.stringify(input);
+    const response=await request(path,body);
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain("privado");
+    expect(api).toHaveBeenLastCalledWith("http://api"+path,expect.objectContaining({body,method:"POST",
+      headers:expect.objectContaining({"Idempotency-Key":id})}));
+  }
+  expect((await request(shift)).status).toBe(404);
+  api.mockResolvedValueOnce(Response.json({shift:null,lastClosedShiftId:null}));
+  expect((await request(shifts+"/current")).status).toBe(200);
+});
+
 it("distingue a abertura da desativação de uma mesa ocupada",async()=>{
   api.mockImplementation(async()=>Response.json({code:"TABLE_IN_USE",message:"interno"},{status:409}));
   const open=await request("/orders",JSON.stringify({serviceType:"TABLE",tableId:id}));

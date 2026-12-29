@@ -22,7 +22,11 @@ const messages = new Map([
   ["PAYLOAD_TOO_LARGE","Envie menos dados."],["IDEMPOTENCY_CONFLICT","Chave já usada em outra ação."],
   ["TABLE_INACTIVE","Mesa inativa."],
   ["PRICE_CHANGED","O preço mudou. Revise o carrinho."],["PRODUCT_UNAVAILABLE","Remova ou substitua o produto indisponível."],
-  ["AMOUNT_MISMATCH","Confira o valor integral."],["ORDER_LIMIT_EXCEEDED","Limite da comanda excedido."],
+  ["SHIFT_ALREADY_OPEN","Já existe um turno aberto."],["SHIFT_CLOSED","Turno encerrado."],
+  ["SERVICE_FEE_CHANGED","Percentual alterado. Revise o serviço."],["SERVICE_FEE_FROZEN","Serviço já definido."],
+  ["SERVICE_FEE_DECISION_REQUIRED","Escolha o serviço."],["AMOUNT_EXCEEDED","O valor supera o saldo."],
+  ["RECONCILIATION_CHANGED","Lançamentos alterados. Revise a conferência."],
+  ["PAYMENT_CONTEXT_REQUIRED","Atualize a estação antes de receber."],["ORDER_LIMIT_EXCEEDED","Limite da comanda excedido."],
   ["PRODUCTION_PENDING","Aguarde o preparo."],["OVERRIDE_NOT_APPLICABLE","Exceção não aplicável."],
   ["CATEGORY_INACTIVE","Escolha uma categoria ativa."], ["NOT_FOUND","Cadastro não encontrado."],
   ["ACCOUNT_CONFLICT","Não foi possível usar esses dados. Revise o cadastro."],
@@ -50,7 +54,7 @@ async function failure(response: Response, store: boolean, operational: boolean,
     : store && code === "INVALID_TRANSITION" ? "Cadastro já está nessa situação." : messages.get(code);
   if (!message) throw new Error();
   const safe = fields && Object.fromEntries(Object.keys(fields)
-    .filter(key => /^(type|pizza|sizeId|flavorIds|addonIds|expectedPricingRule|crustId|maxFlavors|kind|prices|unavailable|optionId|flavorId|items|notes|quantity|productId|expectedUnitPrice|tableId|customerLabel|serviceType|reason|method|receivedAmount|overrideReason|overridePendingProduction|productionStatus|ids|id|page|size|version|active|role|temporaryPassword|label|capacity|categoryId|destination|price|serviceFeePercentage|pizzaPricingRule|allowWaiterCloseOrder|businessDayStart|email|password|currentPassword|newPassword|name|displayName|slug|timezone|owner\.(name|email|temporaryPassword))$/.test(key))
+    .filter(key => /^(openingFloat|amount|expectedTotals|countedAmounts|shiftId|applyServiceFee|expectedServiceFeePercentage|type|pizza|sizeId|flavorIds|addonIds|expectedPricingRule|crustId|maxFlavors|kind|prices|unavailable|optionId|flavorId|items|notes|quantity|productId|expectedUnitPrice|tableId|customerLabel|serviceType|reason|method|receivedAmount|overrideReason|overridePendingProduction|productionStatus|ids|id|page|size|version|active|role|temporaryPassword|label|capacity|categoryId|destination|price|serviceFeePercentage|pizzaPricingRule|allowWaiterCloseOrder|businessDayStart|email|password|currentPassword|newPassword|name|displayName|slug|timezone|owner\.(name|email|temporaryPassword))$/.test(key))
     .map(key => [key, key === "currentPassword" ? "Confira a senha atual." : "Confira este campo."]));
   const result = problem(response.status, code, message, safe);
   const retry = response.headers.get("Retry-After");
@@ -158,7 +162,7 @@ async function route(req: NextRequest) {
           !(Date.parse(data.expiresAt) > Date.now())) throw new Error();
       return NextResponse.json({ ticket: data.ticket, expiresAt: data.expiresAt, streamUrl }, { status:201, headers });
     }
-    if (op) return NextResponse.json(operationResult(op.name,data,response.status),{headers,status:response.status});
+    if (op) return NextResponse.json(operationResult(op.name,data,response.status,op.name==='payments' && !('shiftId' in JSON.parse(body!))),{headers,status:response.status});
     if (store) {
       if (response.status !== (method === "POST" ? 201 : 200)) throw new Error();
       return NextResponse.json(storeResult(store.resource,store.collection && method === "GET",data),

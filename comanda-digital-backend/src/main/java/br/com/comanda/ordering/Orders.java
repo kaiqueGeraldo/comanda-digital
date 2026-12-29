@@ -56,10 +56,14 @@ public record Orders(JdbcTemplate db, Audit audit, org.springframework.context.A
     }
 
     public Order lock(Context ctx,UUID id,long version,boolean includeTable) {
+        return validate(acquire(ctx,id,includeTable),version);
+    }
+
+    public Order acquire(Context ctx,UUID id,boolean includeTable) {
         UUID table=null;
         if (includeTable) {
             var rows=db.queryForList("select table_id from customer_order where tenant_id=? and id=?",UUID.class,ctx.tenant(),id);
-            if (rows.isEmpty()) throw ApiFailure.missing();
+            if (rows.isEmpty()) return null;
             table=rows.getFirst();
             if (table!=null) lockTable(ctx.tenant(),table);
         }
@@ -68,6 +72,11 @@ public record Orders(JdbcTemplate db, Audit audit, org.springframework.context.A
                 """,(rs,n)->new Order(id,rs.getString(1),rs.getObject(2,UUID.class),rs.getString(3),rs.getLong(4)),
                 ctx.tenant(),id).stream().findFirst().orElseThrow(ApiFailure::missing);
         if (includeTable && !Objects.equals(order.table,table)) throw Commands.invalidState();
+        return order;
+    }
+
+    public Order validate(Order order,long version) {
+        if (order==null) throw ApiFailure.missing();
         StoreCommands.check(order.version,version);
         if (!List.of("OPEN","CLOSING").contains(order.status)) throw Commands.invalidState();
         return order;
@@ -90,10 +99,39 @@ public record Orders(JdbcTemplate db, Audit audit, org.springframework.context.A
         return transition(ctx,order,next,reason);
     }
 
-    public Map<String,Object> close(Context ctx,Order order) {
-        if ("OPEN".equals(order.status))
-            db.update("update customer_order set status='CLOSING' where tenant_id=? and id=?",ctx.tenant(),order.id);
-        return transition(ctx,order,"CLOSED",null);
+    public record ServiceFee(boolean applied,BigDecimal percentage,BigDecimal amount) {}
+
+    public ServiceFee fee(Context ctx,UUID order) {
+        return db.query("""
+                select service_fee_applied,service_fee_percentage_snapshot,service_fee_amount_snapshot
+                from customer_order where tenant_id=? and id=? and service_fee_applied is not null
+                """,(rs,n)->new ServiceFee(rs.getBoolean(1),rs.getBigDecimal(2),rs.getBigDecimal(3)),
+                ctx.tenant(),order).stream().findFirst().orElse(null);
+    }
+
+    public List<UUID> pending(Context ctx,UUID order,BigDecimal subtotal) {
+        List<UUID> pending=new ArrayList<>();
+        var values=db.query("""
+                select i.id,i.production_status,i.total_price_snapshot from order_item i
+                join order_batch b on b.tenant_id=i.tenant_id and b.id=i.batch_id
+                where b.tenant_id=? and b.order_id=? order by i.id for update of i
+                """,(rs,n)->{
+            if (Set.of("PENDING","IN_PROGRESS").contains(rs.getString(2))) pending.add(rs.getObject(1,UUID.class));
+            return rs.getBigDecimal(3);
+        },ctx.tenant(),order);
+        if (values.stream().reduce(BigDecimal.ZERO,BigDecimal::add).compareTo(subtotal)!=0) throw Commands.invalidState();
+        return pending;
+    }
+
+    public Map<String,Object> settle(Context ctx,Order order,ServiceFee fee,boolean end,java.sql.Timestamp at) {
+        String next=end?"CLOSED":"CLOSING";
+        db.update("""
+                update customer_order set status=?,version=version+1,service_fee_applied=?,
+                service_fee_percentage_snapshot=?,service_fee_amount_snapshot=?,closed_by=?,
+                closed_at=case when ? then greatest(clock_timestamp(),opened_at,?) end where tenant_id=? and id=?
+                """,next,fee.applied,fee.percentage,fee.amount,end?ctx.actor():null,end,at,ctx.tenant(),order.id);
+        if (end) event(ctx,order,next,"ORDER_CLOSED",null);
+        return order.state(next,order.version+1);
     }
 
     private Map<String,Object> transition(Context ctx,Order order,String next,String reason) {

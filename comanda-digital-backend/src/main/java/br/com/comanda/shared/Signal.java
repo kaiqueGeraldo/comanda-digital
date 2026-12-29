@@ -12,7 +12,7 @@ public record Signal(UUID tenant, Set<Channel> channels, Change change) {
                          List<Line> items, UUID itemId, String destination, UUID tableId) {}
 
     public static Signal order(UUID tenant, String type, UUID order) {
-        return new Signal(tenant, type.equals("PAYMENT_CONFIRMED") ? Set.of(Channel.C) : Set.of(Channel.S,Channel.C),
+        return new Signal(tenant, type.equals("SHIFT_MOVEMENT_RECORDED") ? Set.of(Channel.C) : Set.of(Channel.S,Channel.C),
                 new Change(UUID.randomUUID(),type,Instant.now(),order,null,null,null,null,null));
     }
 

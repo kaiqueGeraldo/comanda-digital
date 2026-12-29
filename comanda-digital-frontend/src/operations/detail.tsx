@@ -1,15 +1,15 @@
 import { Ingredients } from "./pizza-sheet";
 import { useState } from "react";
-import { Banknote, CreditCard, QrCode, Wallet } from "lucide-react";
+import { Checkout } from "./checkout";
 import { Badge, EmptyState } from "../components/ui";
 import { Modal } from "../components/ui/modal";
 import { Tabs } from "./live";
 import { Cart } from "./cart";
-import { identify, labels, methods, money, type Detail } from "./model";
+import { identify, labels, money, type Detail } from "./model";
 import type { Act } from "./workstation";
 
 export function Consumption({
-  order,
+  order,store,paid,
   checkout,
   manager,
   disabled,
@@ -19,7 +19,7 @@ export function Consumption({
   epoch,
   changed,
 }: {
-  order: Detail;
+  order: Detail;store:string;paid:string;
   checkout: boolean;
   manager: boolean;
   disabled: boolean;
@@ -31,12 +31,7 @@ export function Consumption({
 }) {
   const [tab, setTab] = useState("menu");
   const [cancel, setCancel] = useState(false);
-  const [method, setMethod] = useState("");
-  const [override, setOverride] = useState(false);
   const [reason, setReason] = useState("");
-  const pending =
-    order.serviceType === "TABLE" &&
-    order.items.some((i) => ["PENDING", "IN_PROGRESS"].includes(i.productionStatus));
   const open = order.status === "OPEN";
   const version = order.version;
   const empty = !order.items.length;
@@ -73,7 +68,7 @@ export function Consumption({
 
           {active && (
             <fieldset disabled={disabled || !fresh} className="stack">
-              {!empty && (
+              {!empty && !order.payments?.length && (
                 <button
                   onClick={() =>
                     act(open ? "closing" : "reopen", { version }, open ? "Solicitar conta" : "Reabrir comanda")
@@ -119,86 +114,9 @@ export function Consumption({
                   )}
                 </>
               )}
-              {checkout && !empty && (
-                <form
-                  className="stack"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    act(
-                      "payments",
-                      {
-                        version,
-                        method,
-                        receivedAmount: order.subtotal,
-                        ...(pending && override
-                          ? { overridePendingProduction: true, overrideReason: reason.trim() }
-                          : {}),
-                      },
-                      "Confirmar recebimento manual de " +
-                        money(order.subtotal) +
-                        " · " +
-                        methods[method] +
-                        (pending ? " · " + reason.trim() : ""),
-                    );
-                  }}
-                >
-                  <label>
-                    Valor exato
-                    <input readOnly value={money(order.subtotal)} />
-                  </label>
-                  <fieldset>
-                    <legend>Forma de pagamento</legend>
-                    <div className="methods">
-                      {Object.entries(methods).map(([key, name], i) => {
-                        const Icon = [Banknote, QrCode, CreditCard, Wallet][i];
-                        return (
-                          <label key={key}>
-                            <input
-                              type="radio"
-                              name="method"
-                              required
-                              checked={method === key}
-                              onChange={() => setMethod(key)}
-                            />
-                            <Icon />
-                            {name}
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </fieldset>
-                  {pending && <p>Há itens com preparo pendente.</p>}
-                  {pending && manager && (
-                    <>
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          checked={override}
-                          onChange={(e) => setOverride(e.target.checked)}
-                        />
-                        Fechar com preparo pendente
-                      </label>
-                      {override && (
-                        <label>
-                          Motivo da exceção
-                          <input
-                            required
-                            pattern=".*\S.*"
-                            maxLength={250}
-                            value={reason}
-                            onChange={(e) => setReason(e.target.value)}
-                          />
-                        </label>
-                      )}
-                    </>
-                  )}
-                  <button className="primary" disabled={pending && (!manager || !override)}>
-                    Receber pagamento
-                  </button>
-                </form>
-              )}
             </fieldset>
           )}
+          {!empty && <Checkout key={paid} {...{order,store,manager,checkout,act,fresh,disabled}}/>}
         </div>
       )}
       {!checkout && <Cart showMenu={menu} blocked={!open || !fresh} closed={!open}

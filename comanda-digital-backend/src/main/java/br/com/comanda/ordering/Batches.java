@@ -11,7 +11,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.stereotype.Service;
 
 @Service
-record Batches(Orders orders, Sales sales) {
+record Batches(Orders orders, Sales sales,org.springframework.jdbc.core.JdbcTemplate db) {
     record Line(UUID productId,Integer quantity,String expectedUnitPrice,String notes,
                 @JsonInclude(JsonInclude.Include.NON_NULL) Choice pizza) {
         Line(UUID id,Integer quantity,String price,String notes) { this(id,quantity,price,notes,null); }
@@ -87,7 +87,7 @@ record Batches(Orders orders, Sales sales) {
             }
         }
         var subtotal=accumulate(orders.subtotal(tenant,target),amount);
-        var db=orders.db();
+
         var sent=db.queryForObject("""
                 insert into order_batch(tenant_id,id,order_id,sent_by) values (?,?,?,?) returning sent_at
                 """,Timestamp.class,tenant,id,target,ctx.actor()).toInstant();
