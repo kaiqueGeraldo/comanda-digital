@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import {
+  CircleX,
   ArrowUpRight,
   BookOpen,
   Building2,
@@ -28,6 +29,7 @@ type Link = [string, string, LucideIcon, string?];
 const management: Link[] = [
   ["/gestao", "Visão geral", LayoutDashboard],
   ["/gestao/cardapio", "Cardápio", BookOpen, "Organize categorias, preços e destinos de preparo."],
+  ["/gestao/cancelamentos", "Cancelamentos", CircleX, "Revise solicitações e consulte decisões."],
   ["/gestao/mesas", "Mesas", Grid2X2, "Cadastre mesas e defina a capacidade de cada uma."],
   ["/gestao/equipe", "Equipe", Users, "Gerencie os acessos e perfis da equipe."],
   ["/gestao/configuracoes", "Configurações", Settings, "Consulte as preferências e os horários da unidade."],

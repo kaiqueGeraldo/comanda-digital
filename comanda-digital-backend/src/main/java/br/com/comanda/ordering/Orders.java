@@ -84,10 +84,9 @@ public record Orders(JdbcTemplate db, Audit audit, org.springframework.context.A
 
     public BigDecimal subtotal(UUID tenant, UUID order) {
         return db.queryForObject("""
-                select coalesce(sum(i.total_price_snapshot),0.00) from order_batch b
+                select coalesce(sum(i.unit_price_snapshot*q.valid),0.00) from order_batch b
                 join order_item i on i.tenant_id=b.tenant_id and i.batch_id=b.id
-                where b.tenant_id=? and b.order_id=?
-                """,BigDecimal.class,tenant,order);
+                """+Quantities.JOIN+" where b.tenant_id=? and b.order_id=?",BigDecimal.class,tenant,order);
     }
 
     Object change(Context ctx,Order order,String next,String reason) {
@@ -111,11 +110,14 @@ public record Orders(JdbcTemplate db, Audit audit, org.springframework.context.A
 
     public List<UUID> pending(Context ctx,UUID order,BigDecimal subtotal) {
         List<UUID> pending=new ArrayList<>();
-        var values=db.query("""
-                select i.id,i.production_status,i.total_price_snapshot from order_item i
-                join order_batch b on b.tenant_id=i.tenant_id and b.id=i.batch_id
+        db.queryForList("""
+                select i.id from order_item i join order_batch b on b.tenant_id=i.tenant_id and b.id=i.batch_id
                 where b.tenant_id=? and b.order_id=? order by i.id for update of i
-                """,(rs,n)->{
+                """,UUID.class,ctx.tenant(),order);
+        var values=db.query("""
+                select i.id,i.production_status,i.unit_price_snapshot*q.valid from order_item i
+                join order_batch b on b.tenant_id=i.tenant_id and b.id=i.batch_id
+                """+Quantities.JOIN+" where b.tenant_id=? and b.order_id=? and q.valid>0",(rs,n)->{
             if (Set.of("PENDING","IN_PROGRESS").contains(rs.getString(2))) pending.add(rs.getObject(1,UUID.class));
             return rs.getBigDecimal(3);
         },ctx.tenant(),order);

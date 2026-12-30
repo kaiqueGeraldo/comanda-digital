@@ -45,7 +45,7 @@ class Balances {
         var total=new BigDecimal((String)order.get("subtotal")).add(new BigDecimal((String)order.get("serviceFeeAmount")));
         var paid=payments.stream().map(p->new BigDecimal((String)p.get("appliedAmount"))).reduce(Settlement.ZERO,BigDecimal::add);
         order.put("activeShiftId",shift);
-        order.put("canReceive",active && shift!=null && total.compareTo(paid)>0);
+        order.put("canReceive",active && !Boolean.TRUE.equals(order.get("hasPendingCancellation")) && shift!=null && total.compareTo(paid)>0);
         order.put("payments",payments);
         order.put("total",total.toPlainString());
         order.put("paidAmount",paid.toPlainString());

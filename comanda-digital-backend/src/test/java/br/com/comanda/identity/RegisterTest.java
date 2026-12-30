@@ -316,7 +316,7 @@ class RegisterTest extends OrderingFixture {
                 and query not ilike '%pg_stat_statements%'
                 """,Integer.class);
         System.out.printf("CD007 %s selects=%d%n",route.startsWith(ROOT_SHIFT)?"report":"detail",count);
-        assertTrue(count>0 && count<=5);
+        assertTrue(count>0 && count<=(route.startsWith(ROOT_SHIFT)?5:7));
         return count;
     }
 

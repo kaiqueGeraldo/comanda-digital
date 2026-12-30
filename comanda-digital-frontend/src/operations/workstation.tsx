@@ -1,5 +1,6 @@
 "use client";
 
+import { Requests } from "./adjustments";
 import { Ingredients } from "./pizza-sheet";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Identity } from "../session";
@@ -25,6 +26,7 @@ import {
   save,
   type Area,
   type Card as TicketCard,
+  type PanelRow,
   type Page,
   type Detail,
   type Intent,
@@ -33,9 +35,9 @@ import {
   type Table,
 } from "./model";
 
-const titles = { salao: "Salão", cozinha: "Cozinha", caixa: "Caixa" };
+const titles = { cancelamentos:"Cancelamentos", salao: "Salão", cozinha: "Cozinha", caixa: "Caixa" };
 export type Act = (action: string, body: object, title: string) => void;
-type Confirmation = { path: string; body: object; title: string; snapshot?: string; register?:string };
+type Confirmation = { path: string; body: object; title: string; snapshot?: string; register?:string; panel?:string; destinations?:string };
 
 export function Workstation({ area, user }: { area: Area; user: Identity }) {
   return <Connected key={[area,user.id,user.tenantId,user.role].join(":")} area={area} user={user} />;
@@ -77,6 +79,13 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
   const lock = useRef(false);
   const [filter, setFilter] = useState("");
   const [customer, setCustomer] = useState("");
+  const management=area==="cancelamentos";
+  const [bucket,setBucket]=useState("PENDING");
+  const panel=useView<Page<PanelRow>>(management?"/cancellations?bucket="+bucket+"&page="+page:"",epoch);
+  const panelSnapshot=JSON.stringify(panel.data);
+  const [targetPage,setTargetPage]=useState<number>();
+  const free=useView<Page<Table>>(targetPage===undefined?"":"/orders/tables?state=FREE&page="+targetPage,epoch);
+  const destinationsSnapshot=JSON.stringify(free.data);
   const kitchen = area === "cozinha",
     checkout = area === "caixa",
     ready = tab === "ready";
@@ -108,7 +117,11 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
       setSaved(keys);
       setPending(pending);
       if (area === "salao") {
-        const target = pending?.path.split("/")[2] ?? keys[0]?.slice(drafts.length);
+        let target = pending?.path.split("/")[2] ?? keys[0]?.slice(drafts.length);
+        if(pending?.path.endsWith("/cancellations")) {
+          try { target=JSON.parse(pending.body).orderId; }
+          catch { setError("Não foi possível ler a solicitação salva."); }
+        }
         if (target && canonical.test(target)) select(target);
       }
       setHydrated(true);
@@ -135,6 +148,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
   }, [busy, error, pending]);
 
   function choose(id: string) {
+    setTargetPage(undefined);
     select(id);
     setReceipt(undefined);
     setSuccess("");
@@ -225,9 +239,10 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
   const act: Act = (action, body, title) => {
     if (detail.data)
       confirm({
-        path: "/orders/" + selected + "/" + action,
+        destinations:action==="transfers"?destinationsSnapshot:undefined,
+        path: action.startsWith("/")?action:"/orders/" + selected + "/" + action,
         body,
-        title: title + " · " + identify(detail.data),
+        title: action==="transfers"?title:title + " · " + identify(detail.data),
         snapshot,
       });
   };
@@ -245,18 +260,19 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
   const queue = useView<Page<TicketCard>>(
     kitchen
       ? "/kitchen/items?page=" + page + (filter ? "&destination=" + filter : "")
-      : checkout
+      : checkout || management
         ? ""
         : ready ? "/orders/ready-items?page=" + page : "/orders/ready-items?size=1",
     epoch,
   );
-  const changedSnapshot = (!!confirmation?.register && confirmation.register!==registerSnapshot) || !!confirmation?.snapshot && (confirmation.snapshot !== snapshot || !!detail.error ||
+  const changedSnapshot = (!!confirmation?.panel && (confirmation.panel!==panelSnapshot || !!panel.error)) ||
+    (!!confirmation?.destinations && confirmation.destinations!==destinationsSnapshot) || (!!confirmation?.register && confirmation.register!==registerSnapshot) || !!confirmation?.snapshot && (confirmation.snapshot !== snapshot || !!detail.error ||
     (checkout && (!!orders.error || !orders.data?.items.some(row=>row.orderId===selected))));
   const [rejected, reject] = useState<Confirmation>();
   if (changedSnapshot && rejected !== confirmation) reject(confirmation);
   const stale = changedSnapshot || (!!confirmation && rejected === confirmation);
-  const outdated = (!!confirmation?.register && (!registerFresh || stale)) || !!confirmation?.snapshot && (stale || !detail.fresh || (checkout && !orders.fresh));
-  const views = [list, orders, queue, detail,current,report];
+  const outdated = (!!confirmation?.panel && (!panel.fresh||stale)) || (!!confirmation?.destinations&&!free.fresh) || (!!confirmation?.register && (!registerFresh || stale)) || !!confirmation?.snapshot && (stale || !detail.fresh || (checkout && !orders.fresh));
+  const views = [list, orders, queue, detail,current,report,panel,free];
   const times = views.flatMap((view) => (view.time ? [view.time] : []));
   const term = search.trim().toLowerCase();
   const rows = orders.data?.items.filter(
@@ -264,25 +280,32 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
       (!checkout || !filter || row.serviceType === filter) &&
       (!term || identify(row).toLowerCase().includes(term)),
   );
-  const paged = tables ? list.data : queue.data;
+  const paged = management?panel.data:tables ? list.data : queue.data;
   function changeFilter(next: string) {
     alerts.clear();
     setPage(0);
     setFilter(next);
   }
   useEffect(()=>{
-    if ((tables || ready || kitchen) && page && paged && !paged.items.length) {
+    if ((management || tables || ready || kitchen) && page && paged && !paged.items.length) {
       const timer = setTimeout(()=>setPage(Math.max(0,Math.ceil(paged.totalElements/paged.size)-1)),0);
       return ()=>clearTimeout(timer);
     }
-  },[tables,ready,kitchen,page,paged]);
+  },[tables,ready,kitchen,page,paged,management]);
+  useEffect(()=>{
+    if(targetPage && free.data && !free.data.items.length) {
+      const last=Math.max(0,Math.ceil(free.data.totalElements/free.data.size)-1);
+      const timer=setTimeout(()=>setTargetPage(last),0);
+      return ()=>clearTimeout(timer);
+    }
+  },[targetPage,free.data]);
   const listing = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<{node:Element; index:number} | null>(null);
   useLayoutEffect(()=>{
     const panel = listing.current;
     const previous = previousFocus.current;
     if (!panel || !previous || previous.node.isConnected || document.activeElement !== document.body) return;
-    const controls = panel.querySelectorAll<HTMLButtonElement>(".card:is(button), .production button");
+    const controls = panel.querySelectorAll<HTMLButtonElement>(".card:is(button), .production button, .request button");
     const target = controls[Math.min(previous.index,controls.length-1)] ?? panel.closest(".ops")?.querySelector<HTMLButtonElement>(".sync");
     target?.focus({preventScroll:true});
     previousFocus.current = null;
@@ -292,7 +315,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
       <HistoryGuard />
       <header className="top">
         <h1>{titles[area]}</h1>
-        {!checkout && <strong>{user.tenantName}</strong>}
+        {!checkout && !management && <strong>{user.tenantName}</strong>}
         {kitchen && (
           <Tabs value={filter} change={changeFilter} options={{ "": "Todos", KITCHEN: "Cozinha", BAR: "Bar" }} />
         )}
@@ -303,7 +326,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
           failed={views.some((v) => !!v.error)}
           refresh={() => refresh((n) => n + 1)}
         />
-        {!checkout && <AccountMenu user={user} />}
+        {!checkout && !management && <AccountMenu user={user} />}
       </header>
       {unsafe && <p role="alert">Armazenamento indisponível. Não feche esta aba.</p>}
       {error && (
@@ -316,7 +339,8 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
         <div ref={pendingRef} tabIndex={-1} className="row pending">
           <strong>Aguardando confirmação</strong>
           <button disabled={busy} onClick={() => execute(pending)}>
-            {pending.path.endsWith("/payments") ? "Verificar pagamento" : pending.path.endsWith("/close")?"Verificar fechamento":
+            {pending.path.endsWith("/decision")?"Verificar decisão":pending.path.endsWith("/transfers")?"Verificar transferência":
+              pending.path.endsWith("/cancellations")?"Verificar solicitação":pending.path.endsWith("/payments") ? "Verificar pagamento" : pending.path.endsWith("/close")?"Verificar fechamento":
               pending.path.endsWith("/movements")?"Verificar movimento":pending.path===shifts?"Verificar abertura":"Verificar envio"}
           </button>
         </div>
@@ -349,7 +373,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
       )}
       <div className="split">
         <div className="listing scroll" ref={listing} onFocus={event=>{
-          const controls = event.currentTarget.querySelectorAll(".card:is(button), .production button");
+          const controls = event.currentTarget.querySelectorAll(".card:is(button), .production button, .request button");
           const index = Array.from(controls).indexOf(event.target);
           previousFocus.current = index < 0 ? null : {node:event.target,index};
         }}>
@@ -360,8 +384,14 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
               options={{ "": "Todas", FREE: "Livres", OCCUPIED: "Ocupadas", CLOSING: "Fechando" }}
             />
           )}
+          {management&&<>
+            <Tabs options={{PENDING:"Pendentes",HISTORY:"Histórico"}} value={bucket} change={v=>{setPage(0);setBucket(v);}}/>
+            {panel.notice}
+            {panel.data&&<Requests rows={panel.data.items} disabled={disabled||!panel.fresh} open={choose}
+              decide={(path,body,title)=>confirm({path,body,title,panel:panelSnapshot})}/>}
+          </>}
           {checkout && (
-            <>
+            <>{manager&&<a className="review-link" href="/gestao/cancelamentos">Cancelamentos</a>}
               {current.notice}
               {current.data&&<Register key={movement+current.data.shift?.shiftId} current={current.data} select={setReportId}
                 disabled={disabled||!current.fresh} confirm={review}/>}
@@ -485,7 +515,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
                   <strong>{identify(row)}</strong>
                   <span className="row">
                     <Badge state={row.status}>{labels[row.status]}</Badge>
-                    Subtotal {money(row.subtotal)}
+                    Subtotal {money(row.subtotal)} {row.hasPendingCancellation&&" · Cancelamento solicitado"}
                   </span>
                 </button>
               ))
@@ -497,6 +527,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
             ) : (
               <div className="tickets">
                 {queue.data.items.map((row) => {
+                  const waiting=queue.paused?.has(row.itemId);
                   const start = row.productionStatus === "PENDING";
                   return (
                     <Card key={row.itemId} className={"production " + row.productionStatus + (alerts.marks.has(row.itemId) ? " new" : "")}>
@@ -508,19 +539,22 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
                       </div>
                       <strong>{identify(row)}</strong>
                       <h3>
-                        {row.quantity} × {row.productName}{row.pizza&&" · "+row.pizza.sizeName}
+                        {row.validQuantity??row.quantity} × {row.productName}{row.pizza&&" · "+row.pizza.sizeName}
                       </h3>
+                      {waiting?<strong className="pause">Cancelamento solicitado · consultando quantidade</strong>:
+                        row.pendingCancellation&&<strong className="pause">CANCELAMENTO SOLICITADO · {row.pendingCancellation.quantity} de {row.validQuantity} unidades válidas</strong>}
+                      {!!row.cancelledQuantity&&<b>{row.cancelledQuantity} cancelada(s) · Restam {row.validQuantity}</b>}
                       {row.pizza&&<Ingredients pizza={row.pizza}/>}
                 {row.notes && <p>{row.notes}</p>}
                       <Button
-                        disabled={disabled}
-                        onClick={() =>
+                        disabled={disabled||!queue.fresh||!!row.pendingCancellation||waiting}
+                        onClick={() => queue.isCurrent() && !row.pendingCancellation && (
                           ready
                             ? submit("/orders/items/" + row.itemId + "/deliver", { version: row.version })
                             : submit("/kitchen/items/" + row.itemId + "/advance", {
                                 version: row.version,
                                 productionStatus: start ? "IN_PROGRESS" : "READY",
-                              })
+                              }))
                         }
                       >
                         {ready ? "Marcar como entregue" : start ? "Iniciar preparo" : "Marcar como pronto"}
@@ -530,7 +564,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
                 })}
               </div>
             ))}
-          {(tables || ready || kitchen) && paged && (page > 0 || paged.totalElements > paged.size) && (
+          {(management || tables || ready || kitchen) && paged && (page > 0 || paged.totalElements > paged.size) && (
             <nav aria-label="Paginação">
               <button disabled={!page} onClick={() => setPage(page - 1)}>
                 Anterior
@@ -553,7 +587,9 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
               <Consumption
                 key={selected + ":" + cartGeneration}
                 order={detail.data} store={user.tenantName??''} paid={receipt?.paymentId??''}
-                checkout={checkout}
+                checkout={checkout||management}
+                management={management}
+                transfer={area==="salao"?{page:targetPage,setPage:setTargetPage,free}:undefined}
                 manager={manager}
                 disabled={disabled}
                 fresh={detail.fresh}
@@ -593,6 +629,10 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
             <Button
               disabled={disabled || outdated}
               onClick={() => {
+                if(disabled||outdated||(confirmation.snapshot&&(!detail.isCurrent()||(checkout&&!orders.isCurrent())))||
+                  (confirmation.register&&!(reportId?report.isCurrent():current.isCurrent()))||
+                  (confirmation.panel&&!panel.isCurrent())||(confirmation.destinations&&!free.isCurrent())) return;
+                if(confirmation.destinations) setTargetPage(undefined);
                 confirm(undefined);
                 setCounter(false);
                 submit(confirmation.path, confirmation.body);
@@ -605,7 +645,7 @@ function Station({area,user,status}: {area: Area; user: Identity; status: string
       )}
     </div>
   );
-  return checkout ? (
+  return management?<Shell user={user} path="/gestao/cancelamentos">{content}</Shell>:checkout ? (
     <Shell user={user} path="/caixa">
       {content}
     </Shell>

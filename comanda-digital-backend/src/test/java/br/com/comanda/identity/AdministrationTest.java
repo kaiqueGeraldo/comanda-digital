@@ -237,8 +237,19 @@ class AdministrationTest extends ApiFixture {
         sql.update("update legacy.customer_order set status='CLOSED',closed_by=opened_by,closed_at=opened_at where number='000000001'");
         assertThrows(org.flywaydb.core.api.FlywayException.class,upgrade::migrate);
         sql.update("update legacy.customer_order set status='OPEN',closed_by=null,closed_at=null where number='000000001'");
+        Flyway.configure().dataSource(dataSource).schemas("legacy").target("6").load().migrate();
+        var v6=sql.queryForList("select version,checksum from legacy.flyway_schema_history where version is not null order by version");
+        sql.update("""
+                insert into legacy.cash_register_shift(id,tenant_id,opened_by,opened_at,operational_date,opening_float)
+                select gen_random_uuid(),tenant_id,id,now(),current_date,0 from legacy.user_account
+                """);
         assertEquals(1,upgrade.migrate().migrationsExecuted);
-        assertEquals(checksums,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version not in ('5','6') order by version"));
+        upgrade.validate();
+        assertEquals(v6,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version<'7' order by version"));
+        assertEquals(2,count("legacy.cash_register_shift"));
+        assertEquals(0,count("legacy.table_transfer"));
+        assertEquals(0,count("legacy.cancellation_request"));
+        assertEquals(checksums,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version not in ('5','6','7') order by version"));
         assertEquals(frozen,sql.queryForList(history));
         assertEquals(24,count("legacy.order_item where item_type='SIMPLE' and base_price_snapshot=6 and addons_price_snapshot=0"));
         assertEquals(0,upgrade.migrate().migrationsExecuted);

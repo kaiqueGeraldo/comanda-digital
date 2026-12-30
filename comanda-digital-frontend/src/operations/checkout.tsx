@@ -3,6 +3,7 @@ import { Button,Input } from "../components/ui";
 import { Modal } from "../components/ui/modal";
 import { identify,methods,money,type Detail } from "./model";
 import { cents,decimal,divide,fee,inputAmount } from "./settlement";
+import { History } from "./adjustments";
 import { Print } from "./print";
 import { Ingredients } from "./pizza-sheet";
 import type { Act } from "./workstation";
@@ -18,6 +19,7 @@ export function Checkout({order,store,manager,checkout,act,fresh,disabled}:{
   const [reason,setReason]=useState("");
   const [people,setPeople]=useState("");
   const [divideOpen,toggle]=useState(false);
+  const history=Map.groupBy(order.cancellations??[],r=>r.itemId);
   const active=["OPEN","CLOSING"].includes(order.status);
   const first=active && order.serviceFeeApplied==null;
   const rate=order.serviceFeePercentage??"0.00";
@@ -31,11 +33,12 @@ export function Checkout({order,store,manager,checkout,act,fresh,disabled}:{
   const invalid=excess && method!=="CASH";
   const change=excess?amount-balance:0n;
   const end=amount>=balance;
-  const pending=order.serviceType==="TABLE" && order.items.some(i=>["PENDING","IN_PROGRESS"].includes(i.productionStatus));
+  const pending=order.serviceType==="TABLE" && order.items.some(i=>i.validQuantity!==0&&["PENDING","IN_PROGRESS"].includes(i.productionStatus));
   const exception=end && pending && manager && override;
   const groups=divide(balance,people);
   const action=end?"Quitar comanda":"Registrar parcial";
-  const description=order.serviceFeePercentage===null?"Pagamento anterior ao controle de turnos":
+  const description=order.status==="CANCELLED"?"Comanda encerrada sem consumo":
+    order.serviceFeePercentage===null?"Pagamento anterior ao controle de turnos":
     (first&&!choice?"Serviço a definir":applied?"Com serviço":"Serviço dispensado")+" · "+rate.replace(".",",")+"%"+(first?" (simulação)":"");
   const summary=<section className="financial">
     <p>Subtotal {money(order.subtotal)}</p>
@@ -80,19 +83,22 @@ export function Checkout({order,store,manager,checkout,act,fresh,disabled}:{
     <Button className="pay-action" type="submit" disabled={disabled||!fresh||invalid||!amount||(first&&!choice)||(end&&pending&&!exception)}>{action}</Button>
   </form>;
   return <div className="stack checkout">
-    {!sheet&&choiceFields}
-    {!sheet&&summary}
+    {!sheet&&order.subtotal!=="0.00"&&choiceFields}
+    {(!sheet||!order.canReceive)&&summary}
     <button onClick={()=>toggle(!divideOpen)}>Dividir saldo</button>
     {divideOpen&&<label>Pessoas<Input inputMode="numeric" value={people} onChange={e=>setPeople(e.target.value)}/>
       {!groups.length&&"Informe um número inteiro positivo."}</label>}
-    <Print title="Pré-conta" store={store} fresh={fresh}>
+    <Print verify={order} title="Pré-conta" store={store} fresh={fresh}>
       <h3>{identify(order)}</h3>
+      {order.hasPendingCancellation&&<p>Cancelamento solicitado · unidades pendentes ainda cobradas</p>}
       {order.items.map(i=><article key={i.itemId}><b>{i.quantity} × {i.productName}</b>
         {i.pizza&&<Ingredients pizza={i.pizza} financial/>}
-        {i.notes&&<p>{i.notes}</p>}<p>{money(i.unitPrice)} cada · {money(i.totalPrice)}</p></article>)}
+        {i.notes&&<p>{i.notes}</p>}<p>{money(i.unitPrice)} cada · Original {i.quantity} · {money(i.totalPrice)}</p>
+        <p>Cancelada {i.cancelledQuantity} · Válida {i.validQuantity} · Pendente {i.pendingCancellation?.quantity??0} · Cobrado {money(i.validTotalPrice??i.totalPrice)}</p>
+        {history.get(i.itemId)?.map(r=><History key={r.requestId} entry={r} print/>)}</article>)}
       {summary}
     </Print>
-    {order.canReceive&&(checkout?form:<>
+    {order.canReceive&&!order.hasPendingCancellation&&(checkout?form:<>
       <Button onClick={()=>show(true)}>Receber</Button>
       {sheet&&<Modal title={"Receber · "+identify(order)} dismiss={()=>show(false)} variant="sheet" closeButton>
         <div className="scroll stack">{choiceFields}{summary}{form}</div>

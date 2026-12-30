@@ -57,6 +57,15 @@ it("protege os cinco caminhos de turno antes de encaminhar ao Spring",async()=>{
   expect((await request(shifts+"/current")).status).toBe(200);
 });
 
+it("preserva o conflito definitivo de mesa ocupada na transferência",async()=>{
+  api.mockResolvedValueOnce(Response.json({code:"TABLE_IN_USE",message:"interno"},{status:409}));
+  const response=await request(root+"/transfers",JSON.stringify({
+    version:1,fromTableId:id,toTableId:crypto.randomUUID(),expectedFromLabel:"01",expectedToLabel:"12",
+  }));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({code:"TABLE_IN_USE",message:"Esta mesa já possui uma comanda aberta."});
+});
+
 it("distingue a abertura da desativação de uma mesa ocupada",async()=>{
   api.mockImplementation(async()=>Response.json({code:"TABLE_IN_USE",message:"interno"},{status:409}));
   const open=await request("/orders",JSON.stringify({serviceType:"TABLE",tableId:id}));
@@ -115,4 +124,26 @@ it.each(["ADMIN","OWNER","MANAGER","WAITER","KITCHEN","CASHIER"])("proxy verific
       expect(await result.text()).toContain("Acesso negado");
     }
   }
+});
+
+it("CD-008 valida UUID v4 RFC, motivos, tamanho e projeções fechadas",async()=>{
+  const target=crypto.randomUUID();
+  const paths:[string,object][]=[
+    [root+"/transfers",{version:1,fromTableId:id,toTableId:target,expectedFromLabel:"01",expectedToLabel:"12",reason:"Erro"}],
+    ["/orders/items/"+id+"/cancellations",{orderId:id,orderVersion:1,itemVersion:0,quantity:1,reason:"Erro",deliveredException:false}],
+    ["/cancellations/"+id+"/decision",{orderId:id,itemId:target,orderVersion:2,itemVersion:1,version:0,decision:"REJECT",decisionReason:"Erro"}],
+  ];
+  for(const [path,input] of paths){
+    const body=JSON.stringify(input);
+    for(const key of [id.replace("-41","-11"),id.replace("-a7","-07")]) expect((await request(path,body,key)).status).toBe(400);
+    for(const bad of [" Erro","Erro ","x\\ny"]) expect((await request(path,body.replace("Erro",bad))).status).toBe(400);
+    expect((await request(path,body.padEnd(131073))).status).toBe(413);
+    expect((await request(path,body,id,"https://externo.test")).status).toBe(403);
+    api.mockResolvedValueOnce(Response.json({code:"CANCELLATION_PENDING"},{status:409}));
+    expect((await request(path,body.padEnd(131072))).status).toBe(409);
+  }
+  for(const query of ["bucket=X","bucket=PENDING&bucket=HISTORY","tenantId="+id])
+    expect((await request("/cancellations?"+query)).status).toBe(400);
+  api.mockResolvedValueOnce(Response.json({page:0,size:20,totalElements:1,items:[{reason:"privado"}]}));
+  expect((await request("/cancellations")).status).toBe(503);
 });

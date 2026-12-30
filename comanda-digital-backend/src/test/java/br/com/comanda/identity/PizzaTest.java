@@ -25,6 +25,54 @@ class PizzaTest extends OrderingFixture {
         return Map.of("version",0,"items",List.of(line(coffee,"6.00",2),
                 Map.of("productId",pizza,"quantity",2,"pizza",choice,"expectedUnitPrice",unit,"notes","Sem cebola")));
     }
+    @Test void populatedV6() throws Exception {
+        var order=open(true);
+        send(waiter,order+"/batches",mixed("HIGHEST_PRICE","72.00"),201);
+        org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas("pizza6").target("6").load().migrate();
+        sql.update("insert into pizza6.tenant select * from public.tenant where id=?",a);
+        for(String name:List.of("tenant_settings","user_account","dining_table","category","product","product_variant",
+                "pizza_size","pizza_flavor","pizza_flavor_price","addon_option","pizza_option_price","customer_order",
+                "order_batch","order_item","order_item_flavor","order_item_addon","cash_register_shift","idempotency_record"))
+            sql.update("insert into pizza6."+name+" select * from public."+name+" where tenant_id=?",a);
+        String snapshot="""
+                select (select jsonb_agg(to_jsonb(i) order by id) from pizza6.order_item i) lines,
+                (select jsonb_agg(to_jsonb(r) order by id) from pizza6.idempotency_record r) replay,
+                (select sum(unit_price_snapshot*quantity) from pizza6.order_item) subtotal,
+                (select count(*) from pizza6.cash_register_shift) shifts
+                """;
+        var before=sql.queryForMap(snapshot);
+        var migration=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas("pizza6").load();
+        assertEquals(1,migration.migrate().migrationsExecuted);
+        migration.validate();
+        assertEquals(before,sql.queryForMap(snapshot));
+        assertEquals("156.00",before.get("subtotal").toString());
+    }
+
+    @Test void transferVersusPizza() throws Exception {
+        String order=open(true),to=add(TABLE,Map.of("label","12","capacity",4));
+        queue("customer_order",id(order),
+                ()->send(waiter,order+"/transfers",Map.of("version",0,"fromTableId",table,"toTableId",to,
+                        "expectedFromLabel","01","expectedToLabel","12"),201),
+                ()->send(manager,order+"/batches",mixed("HIGHEST_PRICE","72.00"),409));
+        assertEquals(0,count("order_batch"));
+    }
+
+    @Test void cancellationComposition() throws Exception {
+        var order=open(false);
+        send(waiter,order+"/batches",mixed("HIGHEST_PRICE","72.00"),201);
+        var item=read("/kitchen/items?destination=KITCHEN").get("items").get(0);
+        var itemId=item.get("itemId").asString();
+        var result=send(waiter,ROOT+"/items/"+itemId+"/cancellations",Map.of("orderId",id(order),
+                "orderVersion",1,"itemVersion",0,"quantity",1,"deliveredException",false,"reason","Duplicado"),201);
+        var row=read("/cancellations").get("items").get(0);
+        assertEquals(item.get("pizza"),row.get("pizza"));
+        assertEquals("Sem cebola",row.get("notes").asString());
+        assertFalse(row.toString().toLowerCase().contains("price"));
+        send(manager,"/cancellations/"+result.get("request").get("requestId").asString()+"/decision",
+                Map.of("orderId",id(order),"itemId",itemId,"orderVersion",2,"itemVersion",1,"version",0,"decision","APPROVE"),200);
+        assertEquals("84.00",read(order).get("subtotal").asString());
+    }
+
     record OldLine(UUID productId,Integer quantity,String expectedUnitPrice,String notes) {}
     record OldBatch(Long version,List<OldLine> items) {}
     record OldPayload(String operation,UUID target,Object body) {}

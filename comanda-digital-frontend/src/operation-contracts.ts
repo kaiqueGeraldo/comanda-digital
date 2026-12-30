@@ -28,14 +28,16 @@ const ids:Rule=v=>{
 };
 const filters:Record<string,Rules>={
   tables:{state}, categories:{}, products:{categoryId:id,ids}, orders:{serviceType,status:matches(/^(OPEN|CLOSING)$/)},
-  kitchen:{destination}, "ready-items":{},
+  cancellations:{bucket:matches(/^(PENDING|HISTORY)$/)}, kitchen:{destination}, "ready-items":{},
 };
-const collections=new Map([["/orders/pizzas","pizzas"],["/orders","orders"],["/orders/products","products"],["/orders/categories","categories"],
+const collections=new Map([["/cancellations","cancellations"],["/orders/pizzas","pizzas"],["/orders","orders"],["/orders/products","products"],["/orders/categories","categories"],
   ["/orders/tables","tables"],["/orders/ready-items","ready-items"],["/kitchen/items","kitchen"]]);
-const order=new RegExp("^/orders/"+uuid+"(?:/(closing|reopen|cancel|batches|payments))?$");
+const order=new RegExp("^/orders/"+uuid+"(?:/(closing|reopen|cancel|batches|payments|transfers))?$");
 export function operation(path:string,verb:string) {
   if(path==="/cash-register/shifts") return {name:"openShift",methods:["POST"]};
   if(path==="/cash-register/shifts/current") return {name:"current",methods:["GET"]};
+  if(new RegExp("^/orders/items/"+uuid+"/cancellations$").test(path)) return {name:"request",methods:["POST"]};
+  if(new RegExp("^/cancellations/"+uuid+"/decision$").test(path)) return {name:"decision",methods:["POST"]};
   const shift=new RegExp("^/cash-register/shifts/"+uuid+"(?:/(movements|close))?$").exec(path);
   if(shift) return shift[1]?{name:shift[1],methods:["POST"]}:{name:"report",methods:["GET"]};
   const collection=collections.get(path);
@@ -122,6 +124,11 @@ const financial={...balance,serviceFeeApplied:nullable(bool),serviceFeePercentag
 export function operationBody(name:string,input:unknown) {
   const data=input as Record<string,unknown>;
   switch(name) {
+    case "transfers":return exact(data,{version,fromTableId:id,toTableId:id,expectedFromLabel:text(50),expectedToLabel:text(50),
+      ...("reason" in data?{reason:text(250)}:{})})&&String(data.fromTableId).toLowerCase()!==String(data.toTableId).toLowerCase();
+    case "request":return exact(data,{orderId:id,orderVersion:version,itemVersion:version,quantity,reason:text(250),deliveredException:bool});
+    case "decision":return exact(data,{orderId:id,itemId:id,orderVersion:version,itemVersion:version,version,
+      decision:matches(/^(APPROVE|REJECT)$/),...(data.decision==="REJECT"?{decisionReason:text(250)}:{})});
     case "openShift":return exact(data,{openingFloat:money});
     case "movements":return exact(data,movement);
     case "close":return exact(data,{version,expectedTotals:totals,countedAmounts});
@@ -147,11 +154,29 @@ export function operationBody(name:string,input:unknown) {
 
 const orderState={orderId:id,number:matches(/^\d{9}$/),version,status};
 const identity={orderId:id,number:orderState.number,serviceType,tableLabel:nullable(string),customerLabel:nullable(string)};
-const summary={...identity,status,version,openedAt:string,subtotal:money};
-const item={batchId:id,itemId:id,productName:string,quantity:integer,notes:nullable(string),sentAt:string,destination,productionStatus,version};
+const quantity:Rule=v=>integer(v)&&Number(v)>0&&Number(v)<=999;
+const count:Rule=v=>integer(v)&&Number(v)<=999;
+const quantities={quantity,validQuantity:count,cancelledQuantity:count};
+const transfer={transferId:id,orderId:id,orderVersion:version,fromTableId:id,toTableId:id,fromLabel:text(50),toLabel:text(50),
+  transferredBy:id,transferredByName:text(150),transferredAt:instant,reason:nullable(text(250))};
+const nil:Rule=v=>v===null;
+const request:Rule=v=>{
+  const r=v as Record<string,unknown>;
+  const pending=r.status==="REQUESTED", rejected=r.status==="REJECTED";
+  return exact(v,{requestId:id,itemId:id,quantity,reason:text(250),status:matches(/^(REQUESTED|APPROVED|REJECTED)$/),
+    requestedBy:id,requestedByName:text(150),requestedAt:instant,deliveredException:bool,
+    decidedBy:pending?nil:id,decidedByName:pending?nil:text(150),decidedAt:pending?nil:instant,
+    decisionReason:rejected?text(250):nil,version:x=>x===(pending?0:1)})&&
+    (!r.deliveredException||(r.status==="APPROVED"&&r.decidedBy===r.requestedBy&&r.decidedAt===r.requestedAt));
+};
+const resultRules={orderId:id,orderVersion:version,itemVersion:version,validQuantity:count,cancelledQuantity:count,request};
+const summary={...identity,hasPendingCancellation:bool,status,version,openedAt:string,subtotal:money};
+const detail={...summary,...financial,tableId:nullable(id),transfers:array(transfer),cancellations:(v:unknown)=>Array.isArray(v)&&v.every(request)};
+const item={batchId:id,itemId:id,productName:string,...quantities,pendingCancellation:nullable(v=>exact(v,{quantity})),notes:nullable(string),sentAt:string,destination,productionStatus,version};
 const card={...identity,...item,startedAt:nullable(string),readyAt:nullable(string)};
 const changed={itemId:id,version,productionStatus,changedAt:string};
 const outputs:Record<string,Rules>={
+  cancellations:{...identity,...quantities,productName:string,notes:nullable(string),productionStatus,orderVersion:version,itemVersion:version,request},
   orders:summary,tables:{tableId:id,label:string,capacity:integer,state,orderId:nullable(id),number:nullable(orderState.number)},
   products:{id,categoryId:id,name:string,destination,price},categories:{id,name:string},kitchen:card,"ready-items":card,
   open:orderState,closing:orderState,cancel:orderState,reopen:orderState,advance:changed,deliver:changed,
@@ -160,40 +185,59 @@ const outputs:Record<string,Rules>={
     appliedAmount:money,changeAmount:money,confirmedAt:string},
 };
 export function operationResult(name:string,data:unknown,http:number,legacy=false) {
-  if(http!==(["open","batches","payments","openShift","movements"].includes(name)?201:200)) throw new Error();
-  const finance:Record<string,Rule>={
+  if(http!==(["transfers","request","open","batches","payments","openShift","movements"].includes(name)?201:200)) throw new Error();
+  const commands:Record<string,Rule>={
+    transfers:v=>exact(v,transfer),request:v=>exact(v,resultRules),decision:v=>exact(v,resultRules),
     openShift:shift(false),current:v=>exact(v,{shift:nullable(shift(false)),lastClosedShiftId:nullable(id)}),
     report:v=>report((v as {shift:{status:string}}).shift.status==="CLOSED")(v),close:report(true),
     movements:v=>exact(v,{...movement,movementId:id,shiftId:id,createdBy:id,occurredAt:instant,operationalDate:date}),
     payments:v=>exact(v,legacy?outputs.payments:{...orderState,...payment,...balance,subtotal:money}),
   };
-  if(finance[name]) {
-    if(!finance[name](data)) throw new Error();
+  if(commands[name]) {
+    if(!commands[name](data)) throw new Error();
     return data;
   }
-  if(name==="detail"&&!exact(data,{...summary,...financial,items:Array.isArray})) throw new Error();
+  if(name==="detail"&&!exact(data,{...detail,items:Array.isArray})) throw new Error();
   if(name==="pizzas"){
     if(!exact(data,configuration)) throw new Error();
     return data;
   }
   if(name!=="detail"&&!filters[name]) return project(data,outputs[name]);
-  const result=project(data,{...(name==="detail"?{...summary,...financial}:{page:integer,size:integer,totalElements:integer}),items:Array.isArray});
+  const envelope={...(name==="detail"?detail:{page:integer,size:integer,totalElements:integer}),items:Array.isArray};
+  if(["cancellations","kitchen","ready-items","orders"].includes(name)&&!exact(data,envelope)) throw new Error();
+  const result=project(data,envelope);
   if(!Array.isArray(result.items)) throw new Error();
-  const rules=name==="detail"?{...item,unitPrice:price,totalPrice:money}:outputs[name];
-  return {...result,items:result.items.map(row=>{
+  const rules=name==="detail"?{...item,validTotalPrice:money,unitPrice:price,totalPrice:money}:outputs[name];
+  const rows=result.items.map(row=>{
     const shape:Rules={...rules};
     if(name==="products"){
       shape.type=matches(/^(SIMPLE|PIZZA)$/);
       if(row.type==="PIZZA") delete shape.price;
     }
-    if(["detail","ready-items","kitchen"].includes(name)){
+    if(["detail","ready-items","kitchen","cancellations"].includes(name)){
+      if(row.validQuantity+row.cancelledQuantity!==row.quantity || row.pendingCancellation?.quantity>row.validQuantity ||
+        (["ready-items","kitchen"].includes(name)&&!row.validQuantity) ||
+        (name==="cancellations"&&row.request.status==="REQUESTED"&&row.request.quantity>row.validQuantity)) throw new Error();
       shape.itemType=matches(/^(SIMPLE|PIZZA)$/);
       if(row.itemType==="PIZZA"){
         shape.pizza=composition(name==="detail");
         if(name==="detail") shape.unitPrice=unit;
       }
     }
-    if(["detail","ready-items","kitchen","products"].includes(name)&&!exact(row,shape)) throw new Error();
+    if(["detail","ready-items","kitchen","cancellations","orders","products"].includes(name)&&!exact(row,shape)) throw new Error();
     return project(row,shape);
-  })};
+  });
+  if(name==="detail"){
+    const cents=(value:unknown)=>BigInt(String(value).replace(".",""));
+    let subtotal=0n;
+    for(const row of rows){
+      const total=cents(row.unitPrice)*BigInt(Number(row.validQuantity));
+      if(total!==cents(row.validTotalPrice)||cents(row.unitPrice)*BigInt(Number(row.quantity))!==cents(row.totalPrice)) throw new Error();
+      subtotal+=total;
+    }
+    const pending=rows.some(row=>!!row.pendingCancellation);
+    if(subtotal!==cents(result.subtotal)||pending!==result.hasPendingCancellation||(pending&&result.canReceive)||
+      (result.serviceType==="TABLE")!==(result.tableId!==null)) throw new Error();
+  }
+  return {...result,items:rows};
 }

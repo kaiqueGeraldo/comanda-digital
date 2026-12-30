@@ -27,6 +27,7 @@ const messages = new Map([
   ["SERVICE_FEE_DECISION_REQUIRED","Escolha o serviço."],["AMOUNT_EXCEEDED","O valor supera o saldo."],
   ["RECONCILIATION_CHANGED","Lançamentos alterados. Revise a conferência."],
   ["PAYMENT_CONTEXT_REQUIRED","Atualize a estação antes de receber."],["ORDER_LIMIT_EXCEEDED","Limite da comanda excedido."],
+  ["CANCELLATION_PENDING","Aguarde a decisão do cancelamento."],["ORDER_HAS_PAYMENTS","Já há pagamento confirmado nesta comanda."],
   ["PRODUCTION_PENDING","Aguarde o preparo."],["OVERRIDE_NOT_APPLICABLE","Exceção não aplicável."],
   ["CATEGORY_INACTIVE","Escolha uma categoria ativa."], ["NOT_FOUND","Cadastro não encontrado."],
   ["ACCOUNT_CONFLICT","Não foi possível usar esses dados. Revise o cadastro."],
@@ -54,7 +55,7 @@ async function failure(response: Response, store: boolean, operational: boolean,
     : store && code === "INVALID_TRANSITION" ? "Cadastro já está nessa situação." : messages.get(code);
   if (!message) throw new Error();
   const safe = fields && Object.fromEntries(Object.keys(fields)
-    .filter(key => /^(openingFloat|amount|expectedTotals|countedAmounts|shiftId|applyServiceFee|expectedServiceFeePercentage|type|pizza|sizeId|flavorIds|addonIds|expectedPricingRule|crustId|maxFlavors|kind|prices|unavailable|optionId|flavorId|items|notes|quantity|productId|expectedUnitPrice|tableId|customerLabel|serviceType|reason|method|receivedAmount|overrideReason|overridePendingProduction|productionStatus|ids|id|page|size|version|active|role|temporaryPassword|label|capacity|categoryId|destination|price|serviceFeePercentage|pizzaPricingRule|allowWaiterCloseOrder|businessDayStart|email|password|currentPassword|newPassword|name|displayName|slug|timezone|owner\.(name|email|temporaryPassword))$/.test(key))
+    .filter(key => /^(bucket|decisionReason|decision|expectedFromLabel|expectedToLabel|deliveredException|orderVersion|itemVersion|fromTableId|toTableId|openingFloat|amount|expectedTotals|countedAmounts|shiftId|applyServiceFee|expectedServiceFeePercentage|type|pizza|sizeId|flavorIds|addonIds|expectedPricingRule|crustId|maxFlavors|kind|prices|unavailable|optionId|flavorId|items|notes|quantity|productId|expectedUnitPrice|tableId|customerLabel|serviceType|reason|method|receivedAmount|overrideReason|overridePendingProduction|productionStatus|ids|id|page|size|version|active|role|temporaryPassword|label|capacity|categoryId|destination|price|serviceFeePercentage|pizzaPricingRule|allowWaiterCloseOrder|businessDayStart|email|password|currentPassword|newPassword|name|displayName|slug|timezone|owner\.(name|email|temporaryPassword))$/.test(key))
     .map(key => [key, key === "currentPassword" ? "Confira a senha atual." : "Confira este campo."]));
   const result = problem(response.status, code, message, safe);
   const retry = response.headers.get("Retry-After");
@@ -124,7 +125,7 @@ async function route(req: NextRequest) {
     : path === "/admin/tenants" && method === "GET" ? pagination(params) : "";
   if (query === null || ((store || path.startsWith("/admin/")) && !query && params.size)) return bad();
   const key = op && method==="POST" ? req.headers.get("Idempotency-Key") ?? "" : undefined;
-  if (key!==undefined && !canonical.test(key)) return bad();
+  if (key!==undefined && (!canonical.test(key) || (op && ["request","decision","transfers"].includes(op.name) && !/^[a-f0-9-]{14}4...-[89ab]/i.test(key)))) return bad();
   let body;
   if (ticket && (req.nextUrl.search || req.headers.has("Idempotency-Key"))) return bad();
   if ((ticket || logout) && req.body && await hasLogoutBody(req.body)) return bad();
@@ -146,7 +147,7 @@ async function route(req: NextRequest) {
     if (logout && response.status !== 204) return unconfirmed();
     if (response.status === 401 && !login) return invalid();
     if (!response.ok) {
-      const tableConflict = op?.name==="open" ? "Esta mesa já possui uma comanda aberta."
+      const tableConflict = (op?.name==="open" || op?.name==="transfers") ? "Esta mesa já possui uma comanda aberta."
         : store?.resource==="tables" && method==="PATCH" ? "Encerre a comanda antes de desativar a mesa." : undefined;
       return await failure(response,!!store,!!op,tableConflict);
     }

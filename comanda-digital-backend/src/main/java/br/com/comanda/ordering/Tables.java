@@ -53,7 +53,8 @@ class Tables extends StoreCollection<Tables.Create,Tables.Update> {
                     select exists(select 1 from customer_order o
                     join order_batch b on b.tenant_id=o.tenant_id and b.order_id=o.id
                     join order_item i on i.tenant_id=b.tenant_id and i.batch_id=b.id
-                    where o.tenant_id=? and o.table_id=? and i.production_status in ('PENDING','IN_PROGRESS'))
+                    """+Quantities.JOIN+"""
+                    where q.valid>0 and o.tenant_id=? and o.table_id=? and i.production_status in ('PENDING','IN_PROGRESS'))
                     """,Boolean.class,tenant,id)) signal(tenant,"QUEUE_LABEL_CHANGED",null);
         } else if (Boolean.TRUE.equals(current.get("active"))) signal(tenant,"TABLE_UPDATED",id);
     }

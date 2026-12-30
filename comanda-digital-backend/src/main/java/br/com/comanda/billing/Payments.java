@@ -61,6 +61,7 @@ record Payments(Commands commands,Orders orders,Register register,org.springfram
         settings.authorize(actor);
         if (shift==null || order==null) throw ApiFailure.missing();
         shift.requireOpen();
+        Quantities.requireUnpaused(db,tenant,target);
         orders.validate(order,p.version);
         var subtotal=orders.subtotal(tenant,target);
         if (subtotal.signum()==0) throw Commands.invalidState();

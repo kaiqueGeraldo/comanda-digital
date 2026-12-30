@@ -466,6 +466,13 @@ class OrderingTest extends OrderingFixture {
                 Map.of("version",0,"items",List.of(line(coffee,"999999999999.99",999))),409)));
         assertEquals(1,count("order_batch"));
         assertEquals(1001,count("order_item"));
+        var item=sql.queryForObject("select id from order_item where tenant_id=? limit 1",UUID.class,a);
+        var result2=send(owner,ROOT+"/items/"+item+"/cancellations",Map.of("orderId",id(order),
+                "orderVersion",0,"itemVersion",0,"quantity",999,"reason","Erro","deliveredException",false),201);
+        send(manager,"/cancellations/"+result2.get("request").get("requestId").asString()+"/decision",
+                Map.of("orderId",id(order),"itemId",item,"orderVersion",1,"itemVersion",1,"version",0,"decision","APPROVE"),200);
+        var next=send(owner,order+"/batches",Map.of("version",2,"items",List.of(line(coffee,"999999999999.99",999))),201);
+        assertEquals("999998999999990000.01",next.get("subtotal").asString());
     }
 
     @Test @Timeout(120) void plans() throws Exception {

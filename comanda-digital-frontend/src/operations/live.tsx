@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import type { Page } from "./model";
 import { affects, ChannelContext, type Change } from "./channel";
 
-type Snapshot<T> = { url: string; data?: T; time?: number; error?: string; denied?: boolean; epoch: number; pending?: boolean };
+type Snapshot<T> = { url: string; data?: T; time?: number; error?: string; denied?: boolean; epoch: number; paused?: Set<string>; pending?: boolean };
 type Row = { orderId?: string; itemId?: string; version?: number; items?: Row[] };
 
 function revisions(rows: Row[], known: Map<string,number>) {
@@ -20,15 +20,18 @@ export function useView<T>(url: string, epoch: number, live = true, allPages = f
   const channel = useContext(ChannelContext);
   const [view, setView] = useState<Snapshot<T>>();
   const [retry, setRetry] = useState(0);
+  const invalid = useRef(true);
   const known = useRef(new Map<string,number>());
   useEffect(() => {
     if (!url || channel?.denied) return;
+    invalid.current=true;
     let active = true, running = false, pending = false, failures = 0;
     let controller = new AbortController();
     let batching = false;
     let timer: number | undefined;
     let poll: number | undefined;
     function stop() {
+      invalid.current=true;
       clearTimeout(timer);
       clearInterval(poll);
       timer = poll = undefined;
@@ -49,7 +52,13 @@ export function useView<T>(url: string, epoch: number, live = true, allPages = f
       if (!active || channel?.denied || (change && !affects(url,change))) return;
       if (controller.signal.aborted) controller = new AbortController();
       channel?.pending.add(invalidate);
-      setView(prev => prev?.url === url ? {...prev,pending:true} : prev);
+      invalid.current=true;
+      setView(prev => {
+        if(prev?.url!==url) return prev;
+        const paused=new Set(prev.paused);
+        if(change?.type==="CANCELLATION_REQUESTED"&&change.itemId) paused.add(change.itemId);
+        return {...prev,pending:true,paused};
+      });
       if (!change) schedulePoll();
       if (running) { pending = true; return; }
       if (change && batching) return;
@@ -103,12 +112,14 @@ export function useView<T>(url: string, epoch: number, live = true, allPages = f
           }
           if (live) known.current = revisions([result,...(result.items ?? [])],known.current);
           failures = 0;
+          invalid.current=false;
           setView({url, data:result, epoch, time:Date.now()});
           channel?.reconciled(invalidate);
           break;
         }
       } catch {
         if (!signal.aborted && !pending) {
+          invalid.current=true;
           setView(previous => ({
             ...(previous?.url === url ? previous : {}), url, epoch,
             error:"Sem conexão ou leitura indisponível. Dados desatualizados.",
@@ -156,6 +167,8 @@ export function useView<T>(url: string, epoch: number, live = true, allPages = f
     <p>Carregando…</p>
   ) : null;
   return {
+    isCurrent:()=>!invalid.current&&!channel?.denied&&!document.hidden,
+    paused:current?.paused,
     data: current?.data,
     notice,
     refresh,

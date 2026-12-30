@@ -168,6 +168,6 @@ class SessionTest extends ApiFixture {
         assertEquals(generic, login(email, "incorrect", 401));
         assertEquals(generic, login("owner@example.test", first, 401));
         assertEquals(generic, login("kitchen@example.test", first, 401));
-        assertEquals(6, sql.queryForObject("select count(*) from flyway_schema_history where success", Integer.class));
+        assertEquals(7, sql.queryForObject("select count(*) from flyway_schema_history where success", Integer.class));
     }
 }

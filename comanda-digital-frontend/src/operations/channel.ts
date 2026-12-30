@@ -7,14 +7,17 @@ export type Change = Partial<Line> & {
   type: string; eventId: string; occurredAt: string; orderId?: string; items?: Line[];
 };
 type Listener = (change?: Change) => void;
-const orders = ["ORDER_OPENED","BILL_REQUESTED","ORDER_REOPENED","EMPTY_ORDER_CANCELLED","ORDER_CLOSED"];
+const orders = ["TABLE_TRANSFERRED","ORDER_OPENED","BILL_REQUESTED","ORDER_REOPENED","EMPTY_ORDER_CANCELLED","ORDER_CLOSED"];
 const tables = ["TABLE_CREATED","TABLE_ACTIVATED","TABLE_DEACTIVATED","TABLE_UPDATED","TABLE_LABEL_CHANGED"];
-const items = ["ITEM_STARTED","ITEM_READY","ITEM_DELIVERED"];
+const cancellations = ["CANCELLATION_REQUESTED","CANCELLATION_APPROVED","CANCELLATION_REJECTED"];
+const items = [...cancellations,"ITEM_STARTED","ITEM_READY","ITEM_DELIVERED"];
 
 function parse(raw: string): Change {
   const data = JSON.parse(raw);
   const line = (l: Line) => canonical.test(l.itemId) && ["BAR","KITCHEN"].includes(l.destination);
   const type = data.type;
+  if(cancellations.includes(type) && Object.keys(data).length!==6) throw new Error();
+  if(type==="TABLE_TRANSFERRED" && Object.keys(data).length!==4) throw new Error();
   const valid = tables.includes(type) ? canonical.test(data.tableId)
     : ["SHIFT_OPENED","SHIFT_CLOSED","SHIFT_MOVEMENT_RECORDED","CHECKOUT_SETTINGS_CHANGED"].includes(type) ?
       Object.keys(data).length===3 : type === "QUEUE_LABEL_CHANGED" || (canonical.test(data.orderId) && (
@@ -27,20 +30,23 @@ function parse(raw: string): Change {
 
 export function affects(path: string, change: Change) {
   const { type, orderId } = change;
+  if (path.startsWith("/cancellations")) return items.includes(type) ||
+    ["TABLE_TRANSFERRED","TABLE_LABEL_CHANGED","ORDER_BATCH_SENT","BILL_REQUESTED","ORDER_REOPENED",
+      "EMPTY_ORDER_CANCELLED","PAYMENT_CONFIRMED","ORDER_CLOSED"].includes(type);
   if (path.startsWith("/kitchen/")) {
     const filter = new URLSearchParams(path.split("?")[1]).get("destination");
     return type === "QUEUE_LABEL_CHANGED" ||
       (type === "ORDER_BATCH_SENT" && change.items?.some(l => !filter || l.destination === filter)) ||
-      (["ITEM_STARTED","ITEM_READY"].includes(type) && (!filter || filter === change.destination));
+      ([...cancellations,"ITEM_STARTED","ITEM_READY"].includes(type) && (!filter || filter === change.destination));
   }
   if (path.startsWith("/orders/ready-items"))
-    return ["ITEM_READY","ITEM_DELIVERED"].includes(type) || (type === "TABLE_LABEL_CHANGED" && !path.endsWith("?size=1"));
+    return [...cancellations,"TABLE_TRANSFERRED","ITEM_READY","ITEM_DELIVERED"].includes(type) || (type === "TABLE_LABEL_CHANGED" && !path.endsWith("?size=1"));
   if (path.startsWith("/cash-register/")) return ["SHIFT_OPENED","SHIFT_CLOSED"].includes(type) ||
     (!path.endsWith("/current") && ["SHIFT_MOVEMENT_RECORDED","PAYMENT_CONFIRMED"].includes(type));
   if (["SHIFT_OPENED","SHIFT_CLOSED","CHECKOUT_SETTINGS_CHANGED"].includes(type)) return canonical.test(path.split("/")[2]);
   if (path.startsWith("/orders/tables")) return tables.includes(type) || orders.includes(type) || type==="PAYMENT_CONFIRMED";
   if (type === "TABLE_LABEL_CHANGED") return true;
-  if (path.split("?")[0] === "/orders") return orders.includes(type) || ["ORDER_BATCH_SENT","PAYMENT_CONFIRMED"].includes(type);
+  if (path.split("?")[0] === "/orders") return cancellations.includes(type) || orders.includes(type) || ["ORDER_BATCH_SENT","PAYMENT_CONFIRMED"].includes(type);
   return !!orderId && path === "/orders/" + orderId;
 }
 

@@ -23,14 +23,14 @@ import tools.jackson.databind.ObjectMapper;
 class Security {
     private static final String UUID_PATH="[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}";
     private static final java.util.regex.Pattern ORDER_PATH=java.util.regex.Pattern.compile(
-            "/orders(?:/(?:tables|categories|products|pizzas|ready-items|"+UUID_PATH+"(?:/(?:closing|reopen|cancel|batches|payments))?|items/"+
-            UUID_PATH+"/deliver))?|/kitchen/items(?:/"+UUID_PATH+"/advance)?");
+            "/orders(?:/(?:tables|categories|products|pizzas|ready-items|"+UUID_PATH+"(?:/(?:closing|reopen|cancel|batches|payments|transfers))?|items/"+
+            UUID_PATH+"/(?:deliver|cancellations)))?|/cancellations(?:/"+UUID_PATH+"/decision)?|/kitchen/items(?:/"+UUID_PATH+"/advance)?");
 
     private static Errors.Problem operationPath(HttpServletRequest request) {
         String path=request.getRequestURI();
         if (!ORDER_PATH.matcher(path).matches()) return new Errors.Problem("NOT_FOUND","Rota desconhecida.",null);
         boolean collection=path.equals("/orders");
-        boolean command=path.matches(".*/(closing|reopen|cancel|batches|payments|advance|deliver)");
+        boolean command=!path.equals("/cancellations") && path.matches(".*/(closing|reopen|cancel|batches|payments|advance|deliver|transfers|cancellations|decision)");
         if (request.getMethod().equals("GET") && !command || request.getMethod().equals("POST") && (collection||command))
             return null;
         return new Errors.Problem("METHOD_NOT_ALLOWED","Método não permitido.",null);
@@ -80,11 +80,13 @@ class Security {
                         .requestMatchers(HttpMethod.POST, "/store/{resource:team|tables|categories|products}").hasAnyRole("OWNER","MANAGER")
                         .requestMatchers(HttpMethod.PUT, "/store/{resource:team|tables|categories|products}/{id}").hasAnyRole("OWNER","MANAGER")
                         .requestMatchers(HttpMethod.PATCH, "/store/{resource:team|tables|categories|products}/{id}/status").hasAnyRole("OWNER","MANAGER")
+                        .requestMatchers(HttpMethod.GET,"/cancellations").hasAnyRole("OWNER","MANAGER")
+                        .requestMatchers(HttpMethod.POST,"/cancellations/{id}/decision").hasAnyRole("OWNER","MANAGER")
                         .requestMatchers(HttpMethod.GET,"/orders/tables","/orders/categories","/orders/products","/orders/pizzas","/orders/ready-items")
                             .hasAnyRole("OWNER","MANAGER","WAITER")
                         .requestMatchers(HttpMethod.GET,"/orders","/orders/{id:[a-fA-F0-9-]+}")
                             .hasAnyRole("OWNER","MANAGER","WAITER","CASHIER")
-                        .requestMatchers(HttpMethod.POST,"/orders","/orders/{id}/batches","/orders/{id}/cancel","/orders/items/{id}/deliver")
+                        .requestMatchers(HttpMethod.POST,"/orders","/orders/{id}/batches","/orders/{id}/cancel","/orders/items/{id}/deliver","/orders/{id}/transfers","/orders/items/{id}/cancellations")
                             .hasAnyRole("OWNER","MANAGER","WAITER")
                         .requestMatchers(HttpMethod.POST,"/orders/{id}/closing","/orders/{id}/reopen")
                             .hasAnyRole("OWNER","MANAGER","WAITER","CASHIER")
@@ -155,7 +157,7 @@ class Security {
                     return;
                 }
             }
-            if (path.startsWith("/cash-register/") || path.startsWith("/store/") || path.startsWith("/orders") || path.startsWith("/kitchen/")) res.setHeader("Cache-Control", "private, no-store");
+            if (path.startsWith("/cash-register/") || path.startsWith("/store/") || path.startsWith("/orders") || path.startsWith("/kitchen/") || path.startsWith("/cancellations")) res.setHeader("Cache-Control", "private, no-store");
             if (!path.equals("/auth/login") && !path.equals("/health")) {
                 Account account;
                 try {
@@ -170,7 +172,7 @@ class Security {
                         Errors.write(res, 403, new Errors.Problem("PASSWORD_CHANGE_REQUIRED", "Altere sua senha.", null), mapper);
                         return;
                     }
-                    if (path.equals("/orders") || path.startsWith("/orders/") || path.startsWith("/kitchen/")) {
+                    if (path.equals("/orders") || path.startsWith("/orders/") || path.startsWith("/kitchen/") || path.startsWith("/cancellations")) {
                         var error=operationPath(req);
                         if (error!=null) {
                             Errors.write(res,error.code().equals("NOT_FOUND")?404:405,error,mapper);

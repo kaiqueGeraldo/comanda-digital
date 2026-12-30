@@ -56,6 +56,7 @@ export function Cart({
   changed: (ok: boolean) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => recover(storage) ?? { lines: [], version });
+  const [query,search]=useState("");
   const [expanded, expand] = useState(false);
   const { lines } = draft;
   const [builder,build]=useState<{id:string;name:string;index?:number}>();
@@ -107,7 +108,7 @@ export function Cart({
           build(undefined);
         }}/>}
       {showMenu && (
-        <Menu
+        <Menu query={query} search={search}
           epoch={epoch}
           disabled={disabled}
           lines={lines}

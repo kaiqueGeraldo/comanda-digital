@@ -40,7 +40,7 @@ it("permite preço opcional no PUT e grade parcial tipada",()=>{
 it("rejeita valores aninhados no KDS e em Prontos",()=>{
   const flavor={name:"A",fractionNumerator:1,fractionDenominator:1};
   const row={orderId:id,serviceType:"TABLE",tableLabel:"1",customerLabel:null,number:"123456789",batchId:id,itemId:id,
-    itemType:"PIZZA",productName:"Pizza",quantity:1,notes:null,sentAt:"2026",startedAt:null,readyAt:null,
+    validQuantity:1,cancelledQuantity:0,pendingCancellation:null,itemType:"PIZZA",productName:"Pizza",quantity:1,notes:null,sentAt:"2026",startedAt:null,readyAt:null,
     destination:"BAR",productionStatus:"PENDING",version:0,pizza:{sizeName:"G",flavors:[flavor],options:[]}};
   const data={items:[row],page:0,size:1,totalElements:1};
   for(const name of ["kitchen","ready-items"]) {

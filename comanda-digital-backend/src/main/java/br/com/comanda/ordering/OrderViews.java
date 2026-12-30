@@ -18,7 +18,8 @@ public class OrderViews {
     OrderViews(NamedParameterJdbcTemplate db,tools.jackson.databind.ObjectMapper mapper) { this.db=db; this.mapper=mapper; }
 
     @GetMapping("/orders/tables")
-    Object tables(@AuthenticationPrincipal Account actor,@RequestParam MultiValueMap<String,String> query) {
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Object tables(@AuthenticationPrincipal Account actor,@RequestParam MultiValueMap<String,String> query) {
         var page=Listing.parse(db,actor.tenantId(),query,"state");
         String state="case when o.id is null then 'FREE' when o.status='OPEN' then 'OCCUPIED' else 'CLOSING' end";
         return page.list("select t.id as \"tableId\",t.label,t.capacity,o.id as \"orderId\",o.number,"+state+" as state ","""
@@ -34,16 +35,18 @@ public class OrderViews {
     private static final String TABLE=" left join dining_table t on t.tenant_id=o.tenant_id and t.id=o.table_id ";
 
     @GetMapping("/orders")
-    Object list(@AuthenticationPrincipal Account actor,@RequestParam MultiValueMap<String,String> query) {
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Object list(@AuthenticationPrincipal Account actor,@RequestParam MultiValueMap<String,String> query) {
         var page=Listing.parse(db,actor.tenantId(),query,"serviceType","status");
         String from=" from customer_order where tenant_id=:tenant and status in ('OPEN','CLOSING')"+
                 page.filter("serviceType","TABLE|COUNTER","service_type")+page.filter("status","OPEN|CLOSING","status");
         return page.result("with orders as materialized (select *"+from+
                 " order by opened_at,id limit :size offset :offset) "+SUMMARY+"""
-                ,cast(coalesce(sum(i.total_price_snapshot),0.00) as text) as subtotal from orders o
+                ,cast(coalesce(sum(i.unit_price_snapshot*q.valid),0.00) as text) as subtotal,bool_or(c.requested>0) as "hasPendingCancellation" from orders o
                 """+TABLE+"""
                 left join order_batch b on b.tenant_id=o.tenant_id and b.order_id=o.id
                 left join order_item i on i.tenant_id=b.tenant_id and i.batch_id=b.id
+                """+Quantities.JOIN+"""
                 group by o.id,o.number,o.status,o.version,o.opened_at,o.service_type,t.label,o.customer_label
                 order by o.opened_at,o.id
                 """,from);
@@ -53,7 +56,7 @@ public class OrderViews {
         StoreInput.noQuery(query);
         var page=Listing.parse(db,actor.tenantId(),query);
         page.params().put("id",StoreInput.uuid(id));
-        var order=page.rows(SUMMARY+",o.service_fee_applied as \"serviceFeeApplied\",cast(o.service_fee_percentage_snapshot as text) as \"serviceFeePercentage\",cast(coalesce(o.service_fee_amount_snapshot,0.00) as text) as \"serviceFeeAmount\" from customer_order o"+TABLE+"where o.tenant_id=:tenant and o.id=:id")
+        var order=page.rows(SUMMARY+",o.table_id as \"tableId\",o.service_fee_applied as \"serviceFeeApplied\",cast(o.service_fee_percentage_snapshot as text) as \"serviceFeePercentage\",cast(coalesce(o.service_fee_amount_snapshot,0.00) as text) as \"serviceFeeAmount\" from customer_order o"+TABLE+"where o.tenant_id=:tenant and o.id=:id")
                 .stream().findFirst().orElseThrow(ApiFailure::missing);
         var rows=page.rows("""
                 select b.id as "batchId",b.sent_at as "sentAt",i.id as "itemId",i.product_name_snapshot as "productName",
@@ -67,15 +70,20 @@ public class OrderViews {
                     'options',coalesce((select json_agg(json_build_object('kind',a.option_kind_snapshot,'name',a.option_name_snapshot,'price',cast(a.option_price_snapshot as text))
                         order by a.position) from order_item_addon a where a.tenant_id=i.tenant_id and a.order_item_id=i.id),'[]'))
                     as text) end as pizza,
-                i.quantity,i.notes,i.destination_snapshot as destination,cast(i.unit_price_snapshot as text) as "unitPrice",
+                """+Quantities.FIELDS+"""
+                cast(i.unit_price_snapshot*q.valid as text) as "validTotalPrice",i.quantity,i.notes,i.destination_snapshot as destination,cast(i.unit_price_snapshot as text) as "unitPrice",
                 cast(i.total_price_snapshot as text) as "totalPrice",i.production_status as "productionStatus",i.version
                 from order_batch b join order_item i on i.tenant_id=b.tenant_id and i.batch_id=b.id
+                """+Quantities.JOIN+"""
                 where b.tenant_id=:tenant and b.order_id=:id order by b.sent_at,b.id,i.id
                 """);
         rows.forEach(row->row.computeIfPresent("pizza",(k,v)->mapper.readTree((String)v)));
         rows.forEach(row->row.remove("pizza",null));
+        rows.forEach(Quantities::project);
+        order.put("hasPendingCancellation",rows.stream().anyMatch(r->r.get("pendingCancellation")!=null));
+        History.attach(page,order);
         order.put("items",rows);
-        order.put("subtotal",rows.stream().map(row->new BigDecimal((String)row.get("totalPrice")))
+        order.put("subtotal",rows.stream().map(row->new BigDecimal((String)row.get("validTotalPrice")))
                 .reduce(new BigDecimal("0.00"),BigDecimal::add).toPlainString());
         return order;
     }

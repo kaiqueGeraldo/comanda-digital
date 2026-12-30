@@ -1,3 +1,4 @@
+import { Transfer,CancelItem,History,type Destinations } from "./adjustments";
 import { Ingredients } from "./pizza-sheet";
 import { useState } from "react";
 import { Checkout } from "./checkout";
@@ -9,9 +10,10 @@ import { identify, labels, money, type Detail } from "./model";
 import type { Act } from "./workstation";
 
 export function Consumption({
-  order,store,paid,
+  order,store,paid,transfer,
   checkout,
   manager,
+  management,
   disabled,
   fresh,
   act,
@@ -19,9 +21,11 @@ export function Consumption({
   epoch,
   changed,
 }: {
+  transfer?:Destinations;
   order: Detail;store:string;paid:string;
   checkout: boolean;
   manager: boolean;
+  management: boolean;
   disabled: boolean;
   fresh: boolean;
   act: Act;
@@ -34,7 +38,8 @@ export function Consumption({
   const [reason, setReason] = useState("");
   const open = order.status === "OPEN";
   const version = order.version;
-  const empty = !order.items.length;
+  const empty = order.subtotal==="0.00";
+  const history=Map.groupBy(order.cancellations??[],r=>r.itemId);
   const active = open || order.status === "CLOSING";
   const menu = !checkout && open && tab === "menu";
   return (
@@ -47,7 +52,13 @@ export function Consumption({
       {!checkout && open && <Tabs value={tab} change={setTab} options={{ menu: "Cardápio", order: "Comanda" }} />}
       {!menu && (
         <div className="scroll">
-          {empty ? (
+          {manager&&!management&&<a href="/gestao/cancelamentos" className="review-link">Cancelamentos</a>}
+          {transfer&&open&&order.tableId&&<Transfer targets={transfer} order={order} act={act} disabled={disabled||!fresh}/>}
+          {order.transfers?.map(t=><p key={t.transferId} className="request-history">
+            Mesa {t.fromLabel} → {t.toLabel} · {t.transferredByName} · {new Date(t.transferredAt).toLocaleString("pt-BR")} {t.reason}
+          </p>)}
+          {order.hasPendingCancellation&&<p className="pause">Recebimento suspenso até a decisão de todos os cancelamentos.</p>}
+          {!order.items.length ? (
             <EmptyState>Sem consumo</EmptyState>
           ) : (
             order.items.map((item) => (
@@ -60,15 +71,21 @@ export function Consumption({
                 {item.pizza&&<Ingredients pizza={item.pizza} financial/>}
                 {item.notes && <p>{item.notes}</p>}
                 <p>
-                  {money(item.unitPrice)} cada · {money(item.totalPrice)}
+                  {money(item.unitPrice)} cada · Original {item.quantity} · {money(item.totalPrice)}
                 </p>
+                <p>Cancelada {item.cancelledQuantity} · Válida {item.validQuantity} · Cobrado {money(item.validTotalPrice??item.totalPrice)}</p>
+                {item.pendingCancellation&&<strong className="pause">Cancelamento solicitado · {item.pendingCancellation.quantity} un.</strong>}
+                {history.get(item.itemId)?.map(r=><History key={r.requestId} entry={r}/>)}
+                {active&&!order.payments?.length&&(!checkout||manager)&&!!item.validQuantity&&!item.pendingCancellation&&
+                  (manager||item.productionStatus!=="DELIVERED")&&
+                  <CancelItem key={item.version} {...{order,item,act}} disabled={disabled||!fresh}/>}
               </div>
             ))
           )}
 
           {active && (
             <fieldset disabled={disabled || !fresh} className="stack">
-              {!empty && !order.payments?.length && (
+              {(!empty||!open) && !order.payments?.length && (
                 <button
                   onClick={() =>
                     act(open ? "closing" : "reopen", { version }, open ? "Solicitar conta" : "Reabrir comanda")
@@ -77,7 +94,7 @@ export function Consumption({
                   {open ? "Solicitar conta" : "Reabrir comanda"}
                 </button>
               )}
-              {!checkout && empty && (
+              {(!checkout||manager) && empty && (
                 <>
                   <button onClick={() => setCancel(true)}>Encerrar sem consumo</button>
                   {cancel && (
@@ -116,7 +133,7 @@ export function Consumption({
               )}
             </fieldset>
           )}
-          {!empty && <Checkout key={paid} {...{order,store,manager,checkout,act,fresh,disabled}}/>}
+          {!!order.items.length && <Checkout key={paid} {...{order,store,manager,checkout,act,fresh,disabled}}/>}
         </div>
       )}
       {!checkout && <Cart showMenu={menu} blocked={!open || !fresh} closed={!open}

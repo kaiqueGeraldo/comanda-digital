@@ -33,6 +33,11 @@ public record Items(Commands commands,JdbcTemplate db,Audit audit,org.springfram
     }
 
     public Object advance(Commands.Context ctx,UUID id,long version,Step step) {
+        if (db.queryForList("select id from order_item where tenant_id=? and id=? for update",
+                UUID.class,ctx.tenant(),id).isEmpty()) throw ApiFailure.missing();
+        var quantities=Quantities.read(db,ctx.tenant(),id);
+        if (quantities.requested()>0) throw Quantities.paused();
+        if (quantities.valid()==0) throw Commands.invalidState();
         var rows=db.queryForList("""
                 update order_item i set production_status=?,version=version+1,
                 %1$s_by=?,%1$s_at=greatest(clock_timestamp(),%2$s)

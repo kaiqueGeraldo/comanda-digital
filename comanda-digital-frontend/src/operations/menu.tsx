@@ -8,6 +8,7 @@ import { money, type Page, type Product, type Line } from "./model";
 type Category = { id: string; name: string };
 
 export function Menu({
+  query,search,
   epoch,
   disabled,
   lines,
@@ -15,6 +16,8 @@ export function Menu({
   mount,
   adjust,
 }: {
+  query:string;
+  search:(value:string)=>void;
   epoch: number;
   disabled: boolean;
   lines: Line[];
@@ -22,7 +25,6 @@ export function Menu({
   mount: (p:Product)=>void;
   adjust: (index: number, quantity: number) => void;
 }) {
-  const [query, search] = useState("");
   const [active, highlight] = useState("");
   const categories = useView<Page<Category>>("/orders/categories", epoch, false, true);
   const products = useView<Page<Product>>("/orders/products", epoch, false, true);

@@ -34,6 +34,7 @@ public record Commands(StoreCommands store, Idempotency keys) {
             if (e.getMostSpecificCause() instanceof PSQLException pg && "23505".equals(pg.getSQLState())
                     && pg.getServerErrorMessage()!=null) {
                 String name=pg.getServerErrorMessage().getConstraint();
+                if ("uq_pending_cancellation".equals(name)) throw Quantities.paused();
                 if ("uq_active_table_order".equals(name)) throw Orders.alreadyOpen();
                 if ("uq_open_shift".equals(name)) throw new ApiFailure(409,"SHIFT_ALREADY_OPEN","Já existe um turno aberto.");
             }

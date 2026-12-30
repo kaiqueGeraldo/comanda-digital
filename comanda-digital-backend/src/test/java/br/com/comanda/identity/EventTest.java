@@ -73,16 +73,61 @@ class EventTest extends OrderingFixture {
             assertEquals(type,change.get("type").asString());
             assertEquals("",reader.readLine());
             var fields=new HashSet<>(Set.of("eventId","occurredAt","type"));
-            if (type.startsWith("TABLE_")) fields.add("tableId");
+            if (type.startsWith("TABLE_") && !type.equals("TABLE_TRANSFERRED")) fields.add("tableId");
             else if (!type.startsWith("SHIFT_") && !type.equals("CHECKOUT_SETTINGS_CHANGED")
                     && !type.equals("QUEUE_LABEL_CHANGED")) fields.add("orderId");
-            if (type.startsWith("ITEM_")) fields.addAll(Set.of("itemId","destination"));
+            if (type.startsWith("ITEM_") || type.startsWith("CANCELLATION_")) fields.addAll(Set.of("itemId","destination"));
             if (type.equals("ORDER_BATCH_SENT")) {
                 fields.addAll(Set.of("items","batchId"));
                 for (var line:change.get("items")) assertEquals(Set.of("itemId","destination"),line.propertyNames());
             }
             assertEquals(fields,change.propertyNames());
         }
+    }
+
+    @Test void cancellationCommitBarrier() throws Exception {
+        String order=open(true),to=add(TABLE,Map.of("label","12","capacity",4));
+        var item=send(waiter,order+"/batches",Map.of("version",0,"items",List.of(line(coffee,"6.00",1))),201)
+                .get("itemIds").get(0).asString();
+        var s=openStream(waiter);
+        var c=openStream(cashier);
+        var k=openStream(kitchen);
+        var g=openStream(manager);
+        var foreign=openStream(other);
+        var key=UUID.randomUUID();
+        var request=Map.of("orderId",id(order),"orderVersion",2,"itemVersion",0,"quantity",1,
+                "reason","Interno","deliveredException",false);
+        String path=ROOT+"/items/"+item+"/cancellations";
+        send(waiter,order+"/transfers",Map.of("version",1,"fromTableId",table,"toTableId",to,
+                "expectedFromLabel","01","expectedToLabel","12"),201);
+        expect(k,"QUEUE_LABEL_CHANGED");
+        for(var reader:List.of(g,s,c)) expect(reader,"TABLE_TRANSFERRED");
+        expect(g,"QUEUE_LABEL_CHANGED");
+        for(boolean rollback:List.of(true,false)) tx.executeWithoutResult(state->{
+            try {
+                send(waiter,path,request,201,key);
+                for(var reader:List.of(s,c,k,g,foreign)) assertFalse(reader.ready());
+                if(rollback) state.setRollbackOnly();
+            } catch(Exception ex) { throw new AssertionError(ex); }
+        });
+        var result=send(waiter,path,request,201,key);
+        send(manager,"/cancellations/"+result.get("request").get("requestId").asString()+"/decision",
+                Map.of("orderId",id(order),"itemId",item,"orderVersion",3,"itemVersion",1,"version",0,
+                        "decision","REJECT","decisionReason","Manter"),200);
+        var next=send(waiter,path,Map.of("orderId",id(order),"orderVersion",4,"itemVersion",2,"quantity",1,
+                "reason","Duplicado","deliveredException",false),201);
+        send(manager,"/cancellations/"+next.get("request").get("requestId").asString()+"/decision",
+                Map.of("orderId",id(order),"itemId",item,"orderVersion",5,"itemVersion",3,"version",0,"decision","APPROVE"),200);
+        for(var reader:List.of(g,s,c,k)) expect(reader,"CANCELLATION_REQUESTED","CANCELLATION_REJECTED",
+                "CANCELLATION_REQUESTED","CANCELLATION_APPROVED");
+        assertEquals(0,read(order).get("items").get(0).get("validQuantity").asInt());
+        send(waiter,order+"/transfers",Map.of("version",6,"fromTableId",to,"toTableId",table,
+                "expectedFromLabel","12","expectedToLabel","01"),201);
+        // O lote seguinte delimita a janela de observação em todos os canais.
+        send(waiter,order+"/batches",batch(7),201);
+        expect(k,"ORDER_BATCH_SENT");
+        for(var reader:List.of(g,s,c)) expect(reader,"TABLE_TRANSFERRED","ORDER_BATCH_SENT");
+        assertFalse(foreign.ready());
     }
 
     @Test void financialSignalsStayOutOfProduction() throws Exception {

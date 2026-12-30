@@ -21,7 +21,7 @@ class Source extends EventTarget {
   open(){this.onopen?.();this.dispatchEvent(new MessageEvent("heartbeat",{data:"{}"}));}
   signal(type="ITEM_READY",eventId=crypto.randomUUID()){
     this.dispatchEvent(new MessageEvent("change",{data:JSON.stringify({
-      type,eventId,occurredAt:new Date().toISOString(),orderId:id,itemId:id,destination:"BAR",batchId:id,items:[item],
+      type,eventId,occurredAt:new Date().toISOString(),orderId:id,itemId:id,destination:"BAR",...(type==="ORDER_BATCH_SENT"?{batchId:id,items:[item]}:{}),
     })}));
   }
 }
@@ -37,6 +37,10 @@ beforeEach(()=>{
     if(path.endsWith("/tickets")) return reject?new Response(null,{status:reject}):
       Response.json({ticket:crypto.randomUUID(),streamUrl:"https://api.example.test/events/stream"},{status:201});
     if(block) await block;
+    if(path.startsWith("/api/cancellations")) return Response.json({page:0,size:20,totalElements:1,items:[{
+      ...summary,orderVersion:version,itemVersion:1,validQuantity:1,cancelledQuantity:0,quantity:1,productName:"Café",
+      request:{requestId:id,itemId:id,version:0,requestedByName:"Ana",requestedAt:new Date().toISOString(),
+        quantity:1,status:"REQUESTED",reason:"Duplicado"}}]});
     if(path.endsWith(id)) return Response.json({...summary,version,items:[item],canReceive:true,activeShiftId:id,payments:[],serviceFeePercentage:"10.00"});
     return Response.json({items:path.startsWith("/api/kitchen")?[item]:path.startsWith("/api/orders?")?[summary]:[],
       page:0,size:100,totalElements:1});
@@ -286,4 +290,67 @@ it("fecha imediatamente ao receber change com JSON malformado",async()=>{
   expect(sources).toHaveLength(1);
   await tick(1000);
   expect(sources).toHaveLength(2);
+});
+
+it.each(["caixa","cancelamentos","cozinha"] as const)("CD-008 · %s bloqueia clique e Enter já em T=0",async area=>{
+  render(<Workstation user={{...user,role:"MANAGER"}} area={area}/>);
+  await tick();
+  act(()=>sources[0].open());
+  await tick();
+  if(area==="caixa"){
+    fireEvent.click(screen.getByText(/Mesa 01/));
+    await tick();
+    fireEvent.click(screen.getByLabelText("Pix"));
+    fireEvent.click(screen.getByLabelText("Sem serviço"));
+    fireEvent.change(screen.getByLabelText("Valor recebido"),{target:{value:"6"}});
+    fireEvent.click(screen.getByText("Quitar comanda"));
+  }
+  if(area==="cancelamentos") fireEvent.click(screen.getByText("Aprovar"));
+  const button=screen.getByText(area==="cozinha"?"Marcar como pronto":"Confirmar");
+  expect(button.matches(":disabled")).toBe(false);
+  paths.length=0;
+  act(()=>sources[0].signal("CANCELLATION_REQUESTED"));
+  expect(button.matches(":disabled")).toBe(true);
+  fireEvent.keyDown(button,{key:"Enter"});
+  fireEvent.click(button);
+  if(area==="cozinha") expect(screen.getByText(/consultando quantidade/)).toBeTruthy();
+  await tick(100);
+  act(()=>sources[0].signal("CANCELLATION_APPROVED"));
+  version++;
+  await tick(49);
+  expect(paths).toEqual([]);
+  await tick(1);
+  expect(paths.length).toBe(area==="caixa"?2:1);
+  expect(screen.queryByText(/consultando quantidade/)).toBeNull();
+  expect(button.matches(":disabled")).toBe(area!=="cozinha");
+});
+
+it("CD-008 não libera decisão após GET anterior à invalidação ou falha REST",async()=>{
+  const api=globalThis.fetch;
+  let failure=false;
+  vi.stubGlobal("fetch",async(path:string,init?:RequestInit)=>{
+    if(failure&&path.startsWith("/api/cancellations")) return Response.json({}, {status:503});
+    return api(path,init);
+  });
+  render(<Workstation user={{...user,role:"MANAGER"}} area="cancelamentos"/>);
+  await tick();
+  act(()=>sources[0].open());
+  await tick();
+  fireEvent.click(screen.getByText("Aprovar"));
+  const confirm=screen.getByText("Confirmar");
+  let release!:()=>void;
+  block=new Promise(resolve=>{release=resolve;});
+  act(()=>sources[0].signal("ITEM_READY"));
+  await tick(150);
+  act(()=>sources[0].signal("CANCELLATION_APPROVED"));
+  failure=true;
+  release();
+  await tick();
+  expect(confirm.matches(":disabled")).toBe(true);
+  fireEvent.click(confirm);
+  expect(paths.some(path=>path.endsWith("/decision"))).toBe(false);
+  failure=false;
+  version++;
+  await tick(1000);
+  expect(confirm.matches(":disabled")).toBe(true);
 });

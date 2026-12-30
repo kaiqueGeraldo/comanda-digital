@@ -155,3 +155,16 @@
   .paper .entry,.paper p,.paper strong {break-inside:avoid}
   .paper .financial {text-align:right}
 }
+
+.pause {display:block;padding:12px;background:var(--warning-bg);color:var(--warning);font-weight:800;border-radius:10px}
+.cozinha .production .pause {background:#fde68a;color:#18181b}
+.review-link {display:inline-flex;align-items:center;min-height:44px;padding:0 12px;text-decoration:underline}
+.requests {display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.request {padding:16px;overflow-wrap:anywhere}
+.request h2 {font-size:20px}
+.cancelamentos .top h1 {display:block}
+.request .row,.cancelamentos .top {flex-wrap:wrap}
+.request-history {border-left:3px solid var(--border);padding:8px 12px;margin-block:8px;overflow-wrap:anywhere}
+@media(min-width:801px){.requests {grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}}
+.cancelamentos.selected .listing {display:none}
+.cancelamentos.selected .detail .back {display:flex}

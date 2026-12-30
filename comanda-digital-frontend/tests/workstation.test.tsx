@@ -248,3 +248,34 @@ it("preserva a intenção de pizza após falha sem reprecificar o envio incerto"
   expect(api.mock.calls.find(([,init])=>init.method==="POST")?.[1]).toMatchObject({body,headers:{"Idempotency-Key":key}});
   expect(sessionStorage.getItem(slot)).not.toBeNull();
 });
+
+it.each([
+  ["transfers","Verificar transferência","/orders/"+id+"/transfers",
+    {version:1,fromTableId:id,toTableId:crypto.randomUUID(),expectedFromLabel:"01",expectedToLabel:"12"}],
+  ["request","Verificar solicitação","/orders/items/"+id+"/cancellations",
+    {orderId:id,orderVersion:2,itemVersion:0,quantity:1,reason:"Erro",deliveredException:false}],
+  ["decision","Verificar decisão","/cancellations/"+id+"/decision",
+    {orderId:id,itemId:id,orderVersion:3,itemVersion:1,version:0,decision:"APPROVE"}],
+] as const)("CD-008 recupera %s mesmo após a saída da lista",async(op,label,path,input)=>{
+  sessionStorage.clear();
+  const area=op==="decision"?"cancelamentos":"salao";
+  const key=crypto.randomUUID(),body=JSON.stringify(input);
+  const slot="cd4:"+id+":"+id+":intent:"+area+":"+op+":"+key;
+  sessionStorage.setItem(slot,JSON.stringify({key,path,body}));
+  const api=vi.fn(async(url:string,init:RequestInit)=>{
+    if(init.method==="POST") return Response.json({}, {status:op==="decision"?200:201});
+    if(url==="/api/orders/"+id) return Response.json({orderId:id,number:"123456789",tableLabel:"12",
+      serviceType:"TABLE",status:"CLOSED",subtotal:"0.00",version:4,items:[]});
+    return page([]);
+  });
+  vi.stubGlobal("fetch",api);
+  render(<Workstation area={area} user={{...user,role:"MANAGER"}}/>);
+  const verify=await screen.findByText(label);
+  fireEvent.click(verify);
+  fireEvent.click(verify);
+  await screen.findByText("Ação confirmada");
+  expect(api.mock.calls.filter(([url])=>url==="/api"+path)).toHaveLength(1);
+  expect(api).toHaveBeenCalledWith("/api"+path,expect.objectContaining({body,method:"POST",
+    headers:expect.objectContaining({"Idempotency-Key":key})}));
+  expect(sessionStorage.getItem(slot)).toBeNull();
+});

@@ -10,8 +10,11 @@ export async function matrix(api:APIRequestContext,origin:string,role:string) {
   const expectedTotals={paymentCount:0,movementCount:0,depositAmount:zero,withdrawalAmount:zero,
     cashAppliedAmount:zero,expectedAmounts:amounts};
   const close={version:0,expectedTotals,countedAmounts:amounts};
-  const scope:Record<string,string>={manager:"sck",owner:"sck",waiter:s,kitchen:k,cashier:c,admin:""};
+  const scope:Record<string,string>={manager:"sckg",owner:"sckg",waiter:s,kitchen:k,cashier:c,admin:""};
   const routes:[string,string,object?][]=[
+    ["/cancellations","g"],[order+"/transfers",s,{version:0,fromTableId:id,toTableId:randomUUID(),expectedFromLabel:"01",expectedToLabel:"12"}],
+    ["/orders/items/"+id+"/cancellations",s,{orderId:id,orderVersion:0,itemVersion:0,quantity:1,reason:"Teste",deliveredException:false}],
+    ["/cancellations/"+id+"/decision","g",{orderId:id,itemId:id,orderVersion:0,itemVersion:0,version:0,decision:"APPROVE"}],
     ["/orders",both],[order,both],["/orders/products",s],["/orders/pizzas?ids="+id,s],["/orders/categories",s],["/orders/tables",s],
     ["/orders/ready-items",s],["/kitchen/items",k],["/orders",s,{serviceType:"TABLE",tableId:id}],
     [order+"/closing",both,{version:0}],[order+"/reopen",both,{version:0}],[order+"/cancel",s,{version:0,reason:"Teste"}],
@@ -92,7 +95,7 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await expect(till.getByText(/Turno aberto/)).toBeVisible();
   const {shift:{shiftId}}=await (await owner.get("/api/cash-register/shifts/current")).json();
   const {serviceFeePercentage}=await (await owner.get("/api/store/settings")).json();
-  const printBoth=async(title:string)=>{
+  const printBoth=async(title:string,adjusted=false)=>{
     console.log("CD-007 · impressão de "+title);
     for(const format of ["thermal-80mm","a4-doc"]) {
       await till.getByLabel("Formato de impressão").selectOption(format);
@@ -109,6 +112,11 @@ export async function ordering(browser:Browser,origin:string,password:string,own
       const paper=till.locator(".paper."+format);
       await expect(paper).toBeVisible();
       await expect(paper).toContainText(title,{ignoreCase:true});
+      if(adjusted){
+        await expect(paper).toContainText("Cancelada 1");
+        await expect(paper).toContainText("Aprovado");
+        await expect(paper).not.toContainText("Motivo interno");
+      }
       await expect(till.locator(".top")).toBeHidden();
       expect(await paper.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
       const pdf=await till.pdf({preferCSSPageSize:true,...(format==="thermal-80mm"?{width:"80mm",height:"250mm"}:{format:"A4"})});
@@ -375,6 +383,69 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await click(till,"Voltar");
   const manager=await session("manager",360);
   manager.setDefaultTimeout(20000);
+  console.log("CD-008 · transferência, pausa, retomada e decisão");
+  await manager.goto("/gestao/cancelamentos");
+  await expect(manager.locator(".sync")).toHaveText(/Conectado/);
+  await floor.goto("/salao");
+  const tableId=(await (await owner.get("/api/orders/tables?state=FREE")).json()).items.find((t:{label:string})=>t.label==="01").tableId;
+  expect((await owner.post("/api/store/tables",{headers,data:{label:"12",capacity:4}})).status()).toBe(201);
+  const drink=await owner.post("/api/store/products",{headers,data:{name:"Refrigerante",categoryId:p.categoryId,price:"6.00",destination:"BAR"}});
+  expect(drink.status()).toBe(201);
+  const opened=await command("",{serviceType:"TABLE",tableId});
+  await command("/"+opened.orderId+"/batches",{version:0,items:[{productId:(await drink.json()).id,quantity:3,expectedUnitPrice:"6.00"}]});
+  const ticket=kitchen.locator(".production").filter({hasText:"Refrigerante"});
+  await ticket.getByText("Iniciar preparo").click();
+  await floor.getByRole("button",{name:/Mesa 01.*Ocupada/}).click();
+  await search.fill("Suco");
+  await click(floor,"Adicionar Suco");
+  await click(floor,"Comanda");
+  await click(floor,"Transferir mesa");
+  await floor.getByRole("dialog").getByText(/Mesa 12/).click();
+  await confirm(floor);
+  await expect(ticket).toContainText("Mesa 12",fast);
+  await click(floor,"Cardápio");
+  await expect(search).toHaveValue("Suco");
+  await expect(cart).toContainText("13,50");
+  await cart.click();
+  await click(floor,"Descartar rascunho");
+  await click(floor,"Comanda");
+  await till.goto("/caixa");
+  await till.locator(".summary").filter({hasText:"Mesa 12"}).click();
+  for(const reject of [true,false]){
+    await click(floor,"Cancelar item");
+    await floor.getByLabel("Motivo do cancelamento").fill("Motivo interno "+ "A".repeat(220));
+    await click(floor,"Continuar");
+    await confirm(floor);
+    await expect(ticket).toContainText("CANCELAMENTO SOLICITADO",fast);
+    await expect(ticket.getByText("Marcar como pronto")).toBeDisabled();
+    await expect(till.getByText(/Recebimento suspenso/)).toBeVisible(fast);
+    await expect(till.locator(".financial")).toContainText("18,00");
+    await expect(manager.locator(".request")).toContainText("Refrigerante",fast);
+    for(const width of [360,820,1280]){
+      await manager.setViewportSize({width,height:880});
+      await fits(manager);
+    }
+    if(reject){
+      await click(manager,"Rejeitar");
+      await manager.getByLabel("Motivo da rejeição").fill("Revisar");
+      await click(manager,"Continuar");
+    }else await click(manager,"Aprovar");
+    await confirm(manager);
+    await expect(ticket.getByText("Marcar como pronto")).toBeEnabled(fast);
+    await expect(ticket).toContainText(reject?"3 ×":"2 ×");
+  }
+  await click(manager,"Histórico");
+  await expect(manager.locator(".request")).toHaveCount(2);
+  await expect(till.locator(".financial")).toContainText("12,00",fast);
+  await printBoth("pré-conta",true);
+  await ticket.getByText("Marcar como pronto").click();
+  await till.getByLabel("Sem serviço").check();
+  await till.getByLabel("Pix",{exact:true}).check();
+  await till.getByLabel("Valor recebido").fill("12");
+  await click(till,"Quitar comanda");
+  await confirm(till);
+  await expect(till.getByText(/Comprovante/)).toBeVisible();
+  await click(till,"Voltar");
   console.log("CD-007 · recebimento misto");
   await manager.goto("/caixa");
   const settings=await (await owner.get("/api/store/settings")).json();

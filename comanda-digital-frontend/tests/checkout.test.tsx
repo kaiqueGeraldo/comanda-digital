@@ -24,12 +24,21 @@ it("descarta dados do suprimento cancelado antes de abrir uma sangria",()=>{
   expect(screen.getByText("Revisar").matches(":disabled")).toBe(true);
   expect(confirm).not.toHaveBeenCalled();
 });
-const order:Detail={orderId:crypto.randomUUID(),status:"OPEN",tableLabel:"01",number:"123456789",
+const order:Detail={tableId:crypto.randomUUID(),hasPendingCancellation:false,transfers:[],cancellations:[],orderId:crypto.randomUUID(),status:"OPEN",tableLabel:"01",number:"123456789",
   customerLabel:null,serviceType:"TABLE",version:1,subtotal:"156.00",serviceFeeApplied:null,serviceFeeAmount:"0.00",
   serviceFeePercentage:"10.00",activeShiftId:crypto.randomUUID(),total:"156.00",paidAmount:"0.00",
-  remainingBalance:"156.00",payments:[],canReceive:true,items:[{itemType:"SIMPLE",quantity:26,productName:"Café",
+  remainingBalance:"156.00",payments:[],canReceive:true,items:[{itemType:"SIMPLE",validTotalPrice:"156.00",validQuantity:26,cancelledQuantity:0,pendingCancellation:null,quantity:26,productName:"Café",
     sentAt:new Date().toISOString(),itemId:crypto.randomUUID(),notes:null,unitPrice:"6.00",totalPrice:"156.00",
     productionStatus:"PENDING",version:0,destination:"BAR"}]};
+it("identifica encerramento por cancelamento total sem indicar pagamento legado",()=>{
+  const cancelled:Detail={...order,status:"CANCELLED",serviceFeePercentage:null,canReceive:false,
+    subtotal:"0.00",total:"0.00",remainingBalance:"0.00",payments:[],
+    items:[{...order.items[0],validQuantity:0,cancelledQuantity:26,validTotalPrice:"0.00"}]};
+  render(<Checkout order={cancelled} store="Loja" manager checkout act={vi.fn()} fresh disabled={false}/>);
+  expect(screen.getByText(/Comanda encerrada sem consumo/)).toBeTruthy();
+  expect(screen.queryByText(/Pagamento anterior ao controle de turnos/)).toBeNull();
+});
+
 it("garçom recebe parcial em sheet sem exceção e sem controles do turno",()=>{
   const act=vi.fn();
   render(<Checkout order={order} store="Loja" manager={false} checkout={false} act={act} fresh disabled={false}/>);

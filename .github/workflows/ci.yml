@@ -1,4 +1,4 @@
-name: CD-007
+name: CD-008
 on: [push, pull_request]
 permissions:
   contents: read

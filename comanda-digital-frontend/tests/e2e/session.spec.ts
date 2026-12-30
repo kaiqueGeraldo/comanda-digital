@@ -170,6 +170,7 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
           "where email='owner360@example.test';",
       });
       await matrix(context.request,baseURL!,"admin");
+      expect((await context.request.get("/gestao/cancelamentos")).status()).toBe(403);
       await matrix(store.request,baseURL!,"owner");
       for (const role of ["manager","waiter","kitchen","cashier"]) {
         const profile = await browser.newContext({baseURL});
@@ -180,7 +181,7 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
         await deniedCommands(profile.request,baseURL!,tenantId,403);
         await matrix(profile.request,baseURL!,role);
         const client = await profile.newPage();
-        for (const [area,allowed] of Object.entries({salao:"waiter",cozinha:"kitchen",caixa:"cashier"})) {
+        for (const [area,allowed] of Object.entries({salao:"waiter",cozinha:"kitchen",caixa:"cashier","gestao/cancelamentos":"manager"})) {
           const result=await client.goto("/"+area);
           expect(result?.status()).toBe(role==="manager"||role===allowed?200:403);
         }
