@@ -33,7 +33,16 @@ class PizzaTest extends OrderingFixture {
         for(String name:List.of("tenant_settings","user_account","dining_table","category","product","product_variant",
                 "pizza_size","pizza_flavor","pizza_flavor_price","addon_option","pizza_option_price","customer_order",
                 "order_batch","order_item","order_item_flavor","order_item_addon","cash_register_shift","idempotency_record"))
-            sql.update("insert into pizza6."+name+" select * from public."+name+" where tenant_id=?",a);
+            if (name.equals("customer_order")) {
+                sql.update("""
+                        insert into pizza6.customer_order(id,tenant_id,number,service_type,table_id,customer_label,status,
+                            version,opened_by,opened_at,closed_by,closed_at,cancellation_reason,service_fee_applied,
+                            service_fee_percentage_snapshot,service_fee_amount_snapshot)
+                        select id,tenant_id,number,service_type,table_id,customer_label,status,version,opened_by,opened_at,
+                            closed_by,closed_at,cancellation_reason,service_fee_applied,service_fee_percentage_snapshot,
+                            service_fee_amount_snapshot from public.customer_order where tenant_id=?
+                        """,a);
+            } else sql.update("insert into pizza6."+name+" select * from public."+name+" where tenant_id=?",a);
         String snapshot="""
                 select (select jsonb_agg(to_jsonb(i) order by id) from pizza6.order_item i) lines,
                 (select jsonb_agg(to_jsonb(r) order by id) from pizza6.idempotency_record r) replay,
@@ -42,7 +51,7 @@ class PizzaTest extends OrderingFixture {
                 """;
         var before=sql.queryForMap(snapshot);
         var migration=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas("pizza6").load();
-        assertEquals(1,migration.migrate().migrationsExecuted);
+        assertEquals(2,migration.migrate().migrationsExecuted);
         migration.validate();
         assertEquals(before,sql.queryForMap(snapshot));
         assertEquals("156.00",before.get("subtotal").toString());

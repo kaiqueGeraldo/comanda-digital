@@ -48,6 +48,14 @@ O vermelho da ação com branco tem contraste de aproximadamente 4,83:1. Para te
 
 No [CD-008](slices/CD-008.md), sinalizar a pausa com texto em alto contraste e quantidade solicitada. Na cozinha e em Prontos, impedir o avanço da linha inteira até a leitura atualizada. No consumo, distinguir quantidade e valor originais dos válidos, inclusive após cancelamento total. Mostrar autoria por nome. A pré-conta omite motivos internos. O painel de gestão mantém Pendentes e Histórico em cartões e mostra a conexão no cabeçalho.
 
+## Relatórios
+
+Em [Gestão → Relatórios](slices/CD-009.md), mostrar o dia operacional e a janela nominal da loja. Separar vendas, recebimentos e movimentos. Cada barra decorativa acompanha valor, contagem e percentual por escrito. Exibir o aviso de legado mesmo sem resultados. Manter os horários do resumo e da lista visíveis e pedir nova consulta se o calendário divergir.
+
+Quando uma atualização falha, manter apenas os dados da mesma consulta, identificá-los como desatualizados e bloquear os detalhes e a impressão até a recuperação. Usar o fuso da unidade no histórico de cancelamentos e na conferência. A pré-conta inclui as observações dos itens e a situação do serviço congelado, sem motivos internos.
+
+A tabela agrupa dados relacionados e vira cartões até 800 px. Os detalhes abrem em diálogo de leitura com retorno de foco. A folha compartilhada `operations/print.css` isola a cópia temporária em A4 ou 80 mm. Uma mudança de turno permite imprimir comanda terminal se todos os dados da comanda, inclusive o rótulo da mesa, continuam iguais. A [verificação local](slices/CD-009-medicoes.md) cobre 360, 820 e 1280 px.
+
 ## Dados e verificação
 
 No [CD-005](slices/CD-005.md), as projeções operacionais reconciliam via REST ao abrir o SSE e ao receber sinais relevantes. Consultar a cada cinco segundos em aba visível apenas em contingência. Na cozinha, oferecer som opcional por gesto explícito e marcar chegadas ao vivo com borda e texto Novo por dez segundos. Usar uma leitura em voo por visão, descartar respostas antigas e preservar foco e edição. O horário agregado usa a leitura válida mais antiga entre as visões operacionais carregadas. Erros locais oferecem nova tentativa. Reservar foco automático para erros de comando e pendências. Nunca anunciar toda a lista a cada ciclo.

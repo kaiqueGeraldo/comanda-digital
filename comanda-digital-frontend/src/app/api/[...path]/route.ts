@@ -1,3 +1,4 @@
+import {reports,reportQuery,type View} from "../../../report-contracts";
 import { NextRequest, NextResponse } from "next/server";
 import { storeRoute, storeQuery, validStoreBody, validatedBody, storeResult } from "../../../store-contracts";
 import { backend, cookieName, identity } from "../../../session";
@@ -104,7 +105,9 @@ async function route(req: NextRequest) {
   const store = storeRoute(path);
   const op = operation(path,method);
   const ticket = path === "/events/tickets";
-  const methods = ticket ? ["POST"] : op?.methods ?? store?.methods ?? allowed(path);
+  const view=path.slice(9) as View;
+  const report=path.startsWith("/reports/")&&Object.hasOwn(reports,view);
+  const methods = report ? ["GET"] : ticket ? ["POST"] : op?.methods ?? store?.methods ?? allowed(path);
   if (!methods) return problem(404, "NOT_FOUND", "Rota desconhecida.");
   if (!methods.includes(method)) return problem(405, "METHOD_NOT_ALLOWED", "Método não permitido.");
   const origin = process.env.APP_ORIGIN;
@@ -120,6 +123,31 @@ async function route(req: NextRequest) {
   if (!login && !token) return logout ? unconfirmed() : invalid();
 
   const bad = () => problem(400, "VALIDATION_ERROR", "Dados inválidos.");
+  if(report) {
+    try {
+      const me=await backend("GET","/auth/me",token);
+      if(me.status===401) return invalid();
+      if(me.status!==200) throw new Error();
+      const user=identity(await me.json());
+      if(user.mustChangePassword===true) return problem(403,"PASSWORD_CHANGE_REQUIRED","Altere sua senha.");
+      if(user.mustChangePassword!==false||typeof user.role!=="string") throw new Error();
+      if(!["OWNER","MANAGER"].includes(user.role)) return problem(403,"FORBIDDEN","Acesso negado.");
+      const query=reportQuery(view,req.nextUrl.search);
+      if(query===null||req.body) return bad();
+      const result=await backend("GET",path+query,token);
+      if(result.status===401) return invalid();
+      if(!result.ok) {
+        if(result.status===500) return problem(500,"INTERNAL_ERROR","Erro interno. Tente novamente.");
+        const {code}=await result.json();
+        const allowed=result.status===400?["VALIDATION_ERROR"]:result.status===403?["PASSWORD_CHANGE_REQUIRED","FORBIDDEN"]:
+          result.status===404?["NOT_FOUND"]:[];
+        if(!allowed.includes(code)) throw new Error();
+        return problem(result.status,code,messages.get(code)!);
+      }
+      if(result.status!==200) throw new Error();
+      return NextResponse.json(reports[view](await result.json()),{headers});
+    } catch {return problem(503,"UNAVAILABLE","Serviço indisponível. Tente novamente.");}
+  }
   const params = req.nextUrl.searchParams;
   const query = op ? operationQuery(op.name,params) : store?.collection && method === "GET" ? storeQuery(store.resource,params)
     : path === "/admin/tenants" && method === "GET" ? pagination(params) : "";

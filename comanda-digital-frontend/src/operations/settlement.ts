@@ -1,3 +1,14 @@
+import type {Detail} from "./model";
+
+export function serviceDescription(order:Detail,choice=""){
+  if(order.status==="CANCELLED") return "Comanda encerrada sem consumo";
+  if(order.serviceFeePercentage===null) return "Pagamento anterior ao controle de turnos";
+  const simulation=["OPEN","CLOSING"].includes(order.status)&&order.serviceFeeApplied==null;
+  const applied=simulation?choice==="yes":order.serviceFeeApplied;
+  const label=simulation&&!choice?"Serviço a definir":applied?"Com serviço":"Serviço dispensado";
+  return label+" · "+order.serviceFeePercentage.replace(".",",")+"%"+(simulation?" (simulação)":"");
+}
+
 export const cents=(s:string)=>BigInt(s.replace(".",""));
 export function decimal(n:bigint) {
   const s=(n<0n?-n:n).toString().padStart(3,"0");

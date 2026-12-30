@@ -166,7 +166,7 @@ class AdjustmentTest extends OrderingFixture {
                 select gen_random_uuid(),tenant_id,id,1,'Erro','REQUESTED',false,?,now(),0 from order_item where tenant_id=?
                 """,managerId,a);
         sql.update("""
-                update cancellation_request set status='APPROVED',version=1,decided_by=?,decided_at=clock_timestamp()
+                update cancellation_request set status='APPROVED',version=1,decided_by=?,decided_at=clock_timestamp(),decided_operational_date=current_date
                 where tenant_id=? and id in (select id from cancellation_request where tenant_id=? limit 1000)
                 """,managerId,a,a);
         sql.execute("analyze cancellation_request");
@@ -498,5 +498,118 @@ class AdjustmentTest extends OrderingFixture {
         }
         queue("user_account",managerId,()->send(manager,path,body,status,key),()->send(manager,path,body,status,key));
         send(manager,path,body,status,key);
+    }
+
+    @Test void reportingByProductAndDecision() throws Exception {
+        String pizza=open(false);
+        send(waiter,pizza+"/batches",pizzaBatch(),201);
+        String item=read(pizza).at("/items/0/itemId").asString();
+        for(int n=0;n<3;n++) {
+            var request=send(waiter,cancel(item),request(pizza,1+2*n,2*n,1),201);
+            send(manager,path(request),decision(pizza,item,2+2*n,1+2*n,n!=2),200);
+        }
+        send(cashier,pizza+"/payments",installment(7,"PIX","27.00"),201);
+        var second=installment(8,"PIX","27.00");
+        second.remove("applyServiceFee");
+        second.remove("expectedServiceFeePercentage");
+        send(cashier,pizza+"/payments",second,201);
+        String otherCategory=add(CAT,Map.of("name","Outra"));
+        String same=add(PRODUCT,Map.of("categoryId",otherCategory,"name","Café","price","6.00","destination","BAR"));
+        String tableOrder=open(true);
+        line(tableOrder,2);
+        sql.update("update product set name='Café novo' where id=?",UUID.fromString(coffee));
+        send(waiter,tableOrder+"/batches",Map.of("version",1,"items",List.of(line(coffee,"6.00",1),line(same,"6.00",1))),201);
+        var payment=installment(2,"CASH","24.00");
+        payment.putAll(Map.of("overridePendingProduction",true,"overrideReason","Viagem"));
+        send(manager,tableOrder+"/payments",payment,201);
+        sql.update("update category set active=false,name='Desativada' where id=?",UUID.fromString(otherCategory));
+        String partial=open(false);
+        line(partial,2);
+        send(cashier,partial+"/payments",installment(1,"PIX","6.00"),201);
+        String active=open(false),paused=line(active,1);
+        send(waiter,cancel(paused),request(active,1,0,1),201);
+        String empty=open(false);
+        send(waiter,empty+"/cancel",Map.of("version",0,"reason","Erro"),200);
+        String zero=open(false),delivered=line(zero,1);
+        send(kitchen,advance(delivered),stage(0),200);
+        send(kitchen,advance(delivered),stage(1),200);
+        send(waiter,ROOT+"/items/"+delivered+"/deliver",rev(2),200);
+        var exception=request(zero,1,3,1);
+        exception.put("deliveredException",true);
+        send(manager,cancel(delivered),exception,201);
+        send(manager,zero+"/cancel",Map.of("version",2,"reason","Sem consumo"),200);
+        for(int i=0;i<2;i++) send(cashier,"/cash-register/shifts/"+shift+"/movements",
+                Map.of("type","DEPOSIT","amount","5.00","reason","Troco"),201);
+        var report=read("/reports/summary");
+        assertEquals("78.00",report.at("/sales/subtotal").asString());
+        assertEquals(1,report.at("/sales/tableCount").asInt());
+        assertEquals(1,report.at("/sales/counterCount").asInt());
+        assertEquals("84.00",report.at("/receipts/appliedAmount").asString());
+        assertEquals("10.00",report.at("/movements/depositAmount").asString());
+        var totals=report.get("cancellations");
+        assertEquals(3,totals.get("approvedCount").asInt());
+        assertEquals(2,totals.get("distinctItemCount").asInt());
+        assertEquals(1,totals.get("deliveredExceptionCount").asInt());
+        assertEquals(1,totals.get("rejectedCount").asInt());
+        assertEquals(2,totals.get("cancelledOrderCount").asInt());
+        assertEquals(4,read("/reports/cancellations").get("totalElements").asInt());
+        var products=read("/reports/products").get("items");
+        assertEquals(3,products.size());
+        assertEquals("PIZZA",products.at("/0/itemType").asString());
+        assertEquals("Café novo",products.at("/1/productName").asString());
+        assertEquals("Desativada",products.at("/2/currentCategoryName").asString());
+        BigDecimal sum=BigDecimal.ZERO;
+        for(var row:products) sum=sum.add(new BigDecimal(row.get("revenue").asString()));
+        assertEquals("78.00",sum.toPlainString());
+    }
+
+    @Test void calendarWritersSerializeBothWays() throws Exception {
+        var global=accounts.findByEmail(email).orElseThrow().id;
+        sql.update("update user_account set must_change_password=false where id=?",global);
+        try {
+            var admin=token(global);
+            call("GET","/reports/summary?invalid=1",admin,null,403);
+            for(boolean zone:List.of(false,true)) {
+                int version=0;
+                for(boolean editFirst:List.of(true,false)) for(String command:List.of("payment","empty","decision","exception")) {
+                    String order=open(false);
+                    var key=UUID.randomUUID();
+                    Callable<?> write;
+                    if (command.equals("empty")) {
+                        write=()->send(owner,order+"/cancel",Map.of("version",0,"reason","Erro"),200,key);
+                    } else {
+                        String item=line(order,2);
+                        if (command.equals("payment")) {
+                            write=()->send(cashier,order+"/payments",installment(1,"PIX","12.00"),201,key);
+                        } else if (command.equals("decision")) {
+                            var request=send(waiter,cancel(item),request(order,1,0,1),201);
+                            write=()->send(manager,path(request),decision(order,item,2,1,false),200,key);
+                        } else {
+                            send(kitchen,advance(item),stage(0),200);
+                            send(kitchen,advance(item),stage(1),200);
+                            send(waiter,ROOT+"/items/"+item+"/deliver",rev(2),200);
+                            var request=request(order,1,3,1);
+                            request.put("deliveredException",true);
+                            write=()->send(manager,cancel(item),request,201,key);
+                        }
+                    }
+                    int v=version++;
+                    String timezone=v%2==0?"America/Sao_Paulo":"America/Manaus";
+                    Callable<?> edit=zone?()->call("PUT","/admin/tenants/"+a,admin,Map.of("name","Restaurante",
+                            "displayName","Loja","slug","loja-"+a,"timezone",timezone,"version",v),200):
+                            ()->call("PUT",SETTINGS,owner,settings("10.00",v%2==0?"23:59":"00:00",v),200);
+                    queue(zone?"tenant":"tenant_settings",a,editFirst?edit:write,editFirst?write:edit);
+                    String sqlDay=command.equals("payment")||command.equals("empty")?
+                        "select closed_operational_date from customer_order where id=?":
+                        "select decided_operational_date from cancellation_request r join order_item i on i.id=r.order_item_id join order_batch b on b.id=i.batch_id where b.order_id=?";
+                    var frozen=sql.queryForObject(sqlDay,java.time.LocalDate.class,id(order));
+                    assertNotNull(frozen);
+                    write.call();
+                    assertEquals(frozen,sql.queryForObject(sqlDay,java.time.LocalDate.class,id(order)));
+                }
+            }
+        } finally {
+            sql.update("update user_account set must_change_password=true where id=?",global);
+        }
     }
 }

@@ -4,6 +4,9 @@ import br.com.comanda.audit.Audit;
 import br.com.comanda.ordering.Commands.Context;
 import br.com.comanda.shared.ApiFailure;
 import br.com.comanda.tenant.StoreCommands;
+import br.com.comanda.tenant.BusinessCalendar;
+import br.com.comanda.tenant.CalendarService;
+import java.sql.Timestamp;
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
@@ -11,7 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
-public record Orders(JdbcTemplate db, Audit audit, org.springframework.context.ApplicationEventPublisher events) {
+public record Orders(JdbcTemplate db, Audit audit, CalendarService calendars, org.springframework.context.ApplicationEventPublisher events) {
     public record Order(UUID id,String number,UUID table,String status,long version) {
         public String type() { return table==null?"COUNTER":"TABLE"; }
         public Map<String,Object> state(String next,long revision) {
@@ -125,23 +128,34 @@ public record Orders(JdbcTemplate db, Audit audit, org.springframework.context.A
         return pending;
     }
 
-    public Map<String,Object> settle(Context ctx,Order order,ServiceFee fee,boolean end,java.sql.Timestamp at) {
+    public Map<String,Object> settle(Context ctx,Order order,ServiceFee fee,boolean end,Timestamp at,BusinessCalendar calendar) {
+        Timestamp closed=end?closingTime(ctx,order,at):null;
         String next=end?"CLOSED":"CLOSING";
         db.update("""
                 update customer_order set status=?,version=version+1,service_fee_applied=?,
                 service_fee_percentage_snapshot=?,service_fee_amount_snapshot=?,closed_by=?,
-                closed_at=case when ? then greatest(clock_timestamp(),opened_at,?) end where tenant_id=? and id=?
-                """,next,fee.applied,fee.percentage,fee.amount,end?ctx.actor():null,end,at,ctx.tenant(),order.id);
+                closed_at=?,closed_operational_date=? where tenant_id=? and id=?
+                """,next,fee.applied,fee.percentage,fee.amount,end?ctx.actor():null,closed,
+                end?calendar.day(closed.toInstant()):null,ctx.tenant(),order.id);
         if (end) event(ctx,order,next,"ORDER_CLOSED",null);
         return order.state(next,order.version+1);
     }
 
+    private Timestamp closingTime(Context ctx,Order order,Timestamp confirmation) {
+        return db.queryForObject("""
+                select greatest(clock_timestamp(),opened_at,cast(? as timestamptz))
+                from customer_order where tenant_id=? and id=?
+                """,Timestamp.class,confirmation,ctx.tenant(),order.id);
+    }
+
     private Map<String,Object> transition(Context ctx,Order order,String next,String reason) {
         boolean end=next.equals("CLOSED") || next.equals("CANCELLED");
+        var calendar=end?calendars.lock(ctx.tenant()):null;
+        Timestamp closed=end?closingTime(ctx,order,null):null;
         db.update("""
                 update customer_order set status=?,version=version+1,cancellation_reason=?,closed_by=?,
-                closed_at=case when ? then greatest(clock_timestamp(),opened_at) end where tenant_id=? and id=?
-                """,next,reason,end?ctx.actor():null,end,ctx.tenant(),order.id);
+                closed_at=?,closed_operational_date=? where tenant_id=? and id=?
+                """,next,reason,end?ctx.actor():null,closed,end?calendar.day(closed.toInstant()):null,ctx.tenant(),order.id);
         event(ctx,order,next,switch(next) {
             case "OPEN" -> "ORDER_REOPENED";
             case "CLOSING" -> "BILL_REQUESTED";

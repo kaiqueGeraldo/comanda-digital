@@ -12,7 +12,7 @@ Cada etapa inclui UI, API, persistência e testes aplicáveis ao fluxo. Detalhar
 | [CD-006](slices/CD-006.md) | Montar pizza com tamanhos, sabores, políticas de preço, borda e adicionais por tamanho. Conferir composição no KDS e consumo |
 | [CD-007](slices/CD-007.md) | Caixa com turno, fundo, sangria, suprimento, conferência imutável, taxa, divisão, pagamentos mistos, troco, permissão do garçom e impressão 80 mm/A4 |
 | [CD-008](slices/CD-008.md) | Transferir mesa, cancelar quantidades, pausar preparo, aprovar ou rejeitar, auditar exceções e validar bloqueios financeiros |
-| CD-009 | Conferir vendas, recebimentos, turnos, produtos e histórico por período operacional, inclusive após meia-noite |
+| [CD-009](slices/CD-009.md) | Conferir vendas, recebimentos, turnos, produtos e histórico por período operacional, inclusive após meia-noite. [Medições locais](slices/CD-009-medicoes.md) |
 | CD-010 | Homologar turno realista com concorrência, isolamento, queda de rede, recuperação, backup/restauração e testes em dispositivos da loja |
 
 ## Limite da demonstração

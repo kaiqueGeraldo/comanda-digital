@@ -241,3 +241,26 @@ it("valida a origem pública em execução antes de emitir e preserva cookie e R
     expect(res.headers.has("set-cookie")).toBe(false);
   }
 });
+
+it("relatórios verificam a sessão antes da query e preservam cookie na indisponibilidade",async()=>{
+  const get=(query="page=0&")=>request("reports/products?"+query,"GET",origin,"cd_session=server");
+  for(const [status,expected] of [[401,401],[500,503],[204,503]]){
+    fetchApi.mockResolvedValueOnce(new Response(null,{status}));
+    const res=await get();
+    expect(res.status).toBe(expected);
+    expect(res.cookies.has("cd_session")).toBe(expected===401);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  }
+  for(const role of ["ADMIN","WAITER","CASHIER","KITCHEN","MANAGER","OWNER"]){
+    fetchApi.mockResolvedValueOnce(Response.json({...identity,role,mustChangePassword:false}));
+    expect((await get()).status).toBe(["MANAGER","OWNER"].includes(role)?400:403);
+  }
+  fetchApi.mockResolvedValueOnce(Response.json(identity));
+  expect((await (await get()).json()).code).toBe("PASSWORD_CHANGE_REQUIRED");
+  fetchApi.mockResolvedValueOnce(Response.json({...identity,role:"OWNER",mustChangePassword:false}))
+    .mockResolvedValueOnce(Response.json({items:[]}));
+  expect((await get("page=0")).status).toBe(503);
+  expect(fetchApi.mock.calls.at(-1)?.[1].headers).toEqual({Authorization:"Bearer server"});
+  expect((await request("reports/orders","POST")).status).toBe(405);
+  expect((await request("reports/unknown","GET")).status).toBe(404);
+});

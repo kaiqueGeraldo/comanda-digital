@@ -1,0 +1,15 @@
+.paper {display:none}
+@media print {
+  @page a4-doc {size:A4 portrait;margin:12mm}
+  @page thermal-80mm {size:auto;margin:4mm}
+  html,body,body:has(dialog[open]) {display:block!important;overflow:visible!important;height:auto!important;margin:0!important;background:white!important}
+  body>*:not(.paper),dialog,dialog::backdrop {display:none!important}
+  .paper {display:block;font:11pt/1.4 sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  .paper,.paper * {color:black!important;background:white!important;box-shadow:none!important;overflow:visible!important;height:auto!important}
+  .paper.a4-doc {page:a4-doc}
+  .paper.thermal-80mm {page:thermal-80mm;width:min(100%,72mm);margin:auto;font-size:10pt}
+  .paper h1,.paper h2,.paper h3,.paper .financial>strong:last-of-type {font-size:1.15em;margin:6px 0}
+  .paper article {padding:6px 0;border-bottom:1px dashed black;break-inside:avoid}
+  .paper .entry,.paper p,.paper strong {break-inside:avoid}
+  .paper .financial {text-align:right}
+}

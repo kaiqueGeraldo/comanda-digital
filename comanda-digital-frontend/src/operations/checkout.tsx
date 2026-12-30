@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button,Input } from "../components/ui";
 import { Modal } from "../components/ui/modal";
 import { identify,methods,money,type Detail } from "./model";
-import { cents,decimal,divide,fee,inputAmount } from "./settlement";
+import { cents,decimal,divide,fee,inputAmount,serviceDescription } from "./settlement";
 import { History } from "./adjustments";
 import { Print } from "./print";
 import { Ingredients } from "./pizza-sheet";
@@ -37,9 +37,7 @@ export function Checkout({order,store,manager,checkout,act,fresh,disabled}:{
   const exception=end && pending && manager && override;
   const groups=divide(balance,people);
   const action=end?"Quitar comanda":"Registrar parcial";
-  const description=order.status==="CANCELLED"?"Comanda encerrada sem consumo":
-    order.serviceFeePercentage===null?"Pagamento anterior ao controle de turnos":
-    (first&&!choice?"Serviço a definir":applied?"Com serviço":"Serviço dispensado")+" · "+rate.replace(".",",")+"%"+(first?" (simulação)":"");
+  const description=serviceDescription(order,choice);
   const summary=<section className="financial">
     <p>Subtotal {money(order.subtotal)}</p>
     <p>{description} · {money(decimal(service))}</p>

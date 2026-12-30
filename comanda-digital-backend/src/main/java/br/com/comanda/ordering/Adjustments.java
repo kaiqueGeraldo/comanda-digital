@@ -82,7 +82,9 @@ record Adjustments(Commands commands,Orders orders,JdbcTemplate db,History histo
         StoreInput.text(r.reason,"reason",250);
         if (r.deliveredException && actor.role().equals("WAITER")) throw ApiFailure.denied();
         return commands.run(actor,"REQUEST_CANCELLATION",item,input,201,c->{
-            var line=lock(c,r.orderId,item);
+            var order=orders.acquire(c,r.orderId,false);
+            var calendar=r.deliveredException?orders.calendars().lock(c.tenant()):null;
+            var line=lockItem(c,order,item);
             if (line.delivered() && actor.role().equals("WAITER")) throw ApiFailure.denied();
             eligible(c,line);
             if (line.delivered()!=r.deliveredException) throw Commands.invalidState();
@@ -92,13 +94,14 @@ record Adjustments(Commands commands,Orders orders,JdbcTemplate db,History histo
             if (r.quantity>balance.valid()) throw Commands.invalidState();
             UUID request=UUID.randomUUID();
             String status=r.deliveredException?"APPROVED":"REQUESTED";
+            var at=db.queryForObject("select clock_timestamp()",java.sql.Timestamp.class);
             db.update("""
                     insert into cancellation_request(id,tenant_id,order_item_id,quantity,reason,status,delivered_exception,
-                    requested_by,requested_at,decided_by,decided_at,version)
-                    select ?,?,?,?,?,?,?,?,at_time,?,case when ? then at_time end,?
-                    from (select clock_timestamp() at_time) stamp
+                    requested_by,requested_at,decided_by,decided_at,version,decided_operational_date)
+                    values (?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,request,c.tenant(),item,r.quantity,r.reason,status,r.deliveredException,c.actor(),
-                    r.deliveredException?c.actor():null,r.deliveredException,r.deliveredException?1:0);
+                    at,r.deliveredException?c.actor():null,r.deliveredException?at:null,r.deliveredException?1:0,
+                    r.deliveredException?calendar.day(at.toInstant()):null);
             return finish(c,line,balance,request,r.quantity,status,r.reason);
         });
     }
@@ -115,7 +118,9 @@ record Adjustments(Commands commands,Orders orders,JdbcTemplate db,History histo
                 || d.decision.equals("REJECT")!=(d.decisionReason!=null)) throw ApiFailure.invalid("decision");
         if (d.decisionReason!=null) StoreInput.text(d.decisionReason,"decisionReason",250);
         return commands.run(actor,"DECIDE_CANCELLATION",target,input,200,c->{
-            var line=lock(c,d.orderId,d.itemId);
+            var order=orders.acquire(c,d.orderId,false);
+            var calendar=orders.calendars().lock(c.tenant());
+            var line=lockItem(c,order,d.itemId);
             var row=db.queryForList("""
                     select quantity,status,version from cancellation_request where tenant_id=? and order_item_id=? and id=? for update
                     """,c.tenant(),d.itemId,target).stream().findFirst().orElseThrow(ApiFailure::missing);
@@ -126,10 +131,13 @@ record Adjustments(Commands commands,Orders orders,JdbcTemplate db,History histo
             var balance=Quantities.read(db,c.tenant(),d.itemId);
             if (balance.requested()!=(int)row.get("quantity")) throw new IllegalStateException();
             String status=d.decision.equals("APPROVE")?"APPROVED":"REJECTED";
+            var at=db.queryForObject("""
+                    select greatest(clock_timestamp(),requested_at) from cancellation_request where tenant_id=? and id=?
+                    """,java.sql.Timestamp.class,c.tenant(),target);
             db.update("""
                     update cancellation_request set status=?,decided_by=?,decision_reason=?,
-                    decided_at=greatest(clock_timestamp(),requested_at),version=1 where tenant_id=? and id=?
-                    """,status,c.actor(),d.decisionReason,c.tenant(),target);
+                    decided_at=?,decided_operational_date=?,version=1 where tenant_id=? and id=?
+                    """,status,c.actor(),d.decisionReason,at,calendar.day(at.toInstant()),c.tenant(),target);
             return finish(c,line,balance,target,balance.requested(),status,d.decisionReason);
         });
     }
@@ -142,14 +150,13 @@ record Adjustments(Commands commands,Orders orders,JdbcTemplate db,History histo
         }
     }
 
-    private Line lock(Context c,UUID root,UUID item) {
-        var order=orders.acquire(c,root,false);
+    private Line lockItem(Context c,Orders.Order order,UUID item) {
         return db.query("""
                 select i.production_status,i.destination_snapshot,i.version from order_item i
                 join order_batch b on b.tenant_id=i.tenant_id and b.id=i.batch_id
                 where i.tenant_id=? and i.id=? and b.order_id=? for update of i
                 """,(rs,n)->new Line(order,item,rs.getString(1),rs.getString(2),rs.getLong(3)),
-                c.tenant(),item,root).stream().findFirst().orElseThrow(ApiFailure::missing);
+                c.tenant(),item,order.id()).stream().findFirst().orElseThrow(ApiFailure::missing);
     }
 
     private void eligible(Context c,Line line) {

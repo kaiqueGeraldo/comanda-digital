@@ -1,10 +1,11 @@
+import "./print.css";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import type { Detail } from "./model";
 import { useRef,useState,type ReactNode } from "react";
 import { Button,Select } from "../components/ui";
 
-export function Print({title,store,fresh,children,verify}:{verify?:Detail;title:string;store:string;fresh:boolean;children:ReactNode}) {
+export function Print({title,store,fresh,children,verify,denied}:{denied?:()=>void;verify?:Detail;title:string;store:string;fresh:boolean;children:ReactNode}) {
   const [error,warn]=useState("");
   const printing=useRef(false);
   const [format,setFormat]=useState("thermal-80mm");
@@ -16,7 +17,14 @@ export function Print({title,store,fresh,children,verify}:{verify?:Detail;title:
       await document.fonts?.ready;
       if(verify) {
         const res=await fetch("/api/orders/"+verify.orderId,{cache:"no-store",signal:AbortSignal.timeout(12000)});
-        if(!res.ok||JSON.stringify(await res.json())!==JSON.stringify(verify)) throw new Error();
+        if(denied&&(res.status===401||res.status===403)){
+          denied();
+          window.location.replace("/inicio");
+          return;
+        }
+        const terminal=["CLOSED","CANCELLED"].includes(verify.status);
+        const snapshot=(value:Detail)=>JSON.stringify(terminal?{...value,activeShiftId:undefined,canReceive:undefined}:value);
+        if(!res.ok||snapshot(await res.json())!==snapshot(verify)) throw new Error();
       }
       if(!trigger.isConnected || trigger.disabled) return;
       const copy=document.createElement("div");

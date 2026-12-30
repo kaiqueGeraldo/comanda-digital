@@ -1,0 +1,24 @@
+.reports {display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+.reports .card:not(table),.report-detail section {display:grid;gap:12px;align-content:start;min-width:0}
+.reports .card.row {display:flex;align-items:center}
+.reports p,.reports dt {color:var(--secondary);font-size:14px}
+.reports [role=status]:empty {display:none}
+.reports .row,.reports nav,.report-detail .row {flex-wrap:wrap}
+.reports .controls {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.reports .controls label {max-width:100%;min-width:0}
+.reports .controls button {background:var(--surface);border:1px solid var(--border);color:var(--secondary)}
+.reports .controls button[aria-pressed=true],.reports .controls button:hover {background:var(--tint);border-color:var(--primary);color:var(--hover)}
+.reports .coverage {background:var(--warning-bg);color:var(--warning);padding:16px;border-radius:12px}
+.reports .coverage p {color:inherit}
+.reports .amount {font-size:clamp(22px,2.4vw,32px);letter-spacing:-.03em}
+.report-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:16px}
+.report-grid dl .row {padding:10px 0;border-bottom:1px solid var(--border)}
+.report-grid dd {font-size:16px}
+.report-grid .bar {height:6px;border-radius:6px;background:var(--border);margin-top:6px}
+.report-grid .bar div {height:100%;border-radius:inherit;background:var(--info)}
+.reports td {vertical-align:top}
+.reports td button {display:flex;margin-top:6px}
+.reports th:last-child {text-align:left}
+.report-detail article {border-block:1px solid var(--border);padding:12px 0}
+.report-detail select {width:auto;max-width:100%}
+@media(max-width:800px){.reports tr {display:block}.reports td {display:block}.reports .controls {gap:6px}.reports .controls button {padding-inline:9px}}

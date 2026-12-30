@@ -96,6 +96,7 @@ class Security {
                                 "/cash-register/shifts/{id}/close").hasAnyRole("OWNER","MANAGER","CASHIER")
                         .requestMatchers(HttpMethod.GET,"/kitchen/items").hasAnyRole("OWNER","MANAGER","KITCHEN")
                         .requestMatchers(HttpMethod.POST,"/kitchen/items/{id}/advance").hasAnyRole("OWNER","MANAGER","KITCHEN")
+                        .requestMatchers(HttpMethod.GET,REPORTS).hasAnyRole("OWNER","MANAGER")
                         .anyRequest().denyAll())
                 .exceptionHandling(c -> c
                         .authenticationEntryPoint((req, res, ex) -> Errors.write(res, 401, Errors.INVALID, mapper))
@@ -113,6 +114,9 @@ class Security {
         } catch (RuntimeException ignored) {}
         throw new IllegalArgumentException("APP_ORIGIN inválida");
     }
+
+    private static final String[] REPORTS={"/reports/summary","/reports/products","/reports/orders",
+            "/reports/shifts","/reports/cancellations"};
 
     static class Bearer extends OncePerRequestFilter {
         private final Tokens tokens;
@@ -157,7 +161,8 @@ class Security {
                     return;
                 }
             }
-            if (path.startsWith("/cash-register/") || path.startsWith("/store/") || path.startsWith("/orders") || path.startsWith("/kitchen/") || path.startsWith("/cancellations")) res.setHeader("Cache-Control", "private, no-store");
+            boolean report=path.equals("/reports") || path.startsWith("/reports/");
+            if (report || path.startsWith("/cash-register/") || path.startsWith("/store/") || path.startsWith("/orders") || path.startsWith("/kitchen/") || path.startsWith("/cancellations")) res.setHeader("Cache-Control", "private, no-store");
             if (!path.equals("/auth/login") && !path.equals("/health")) {
                 Account account;
                 try {
@@ -170,6 +175,13 @@ class Security {
                 if (account != null) {
                     if (account.mustChangePassword && !List.of("/auth/me", "/auth/logout", "/auth/change-password").contains(path)) {
                         Errors.write(res, 403, new Errors.Problem("PASSWORD_CHANGE_REQUIRED", "Altere sua senha.", null), mapper);
+                        return;
+                    }
+                    if (report && (!List.of(REPORTS).contains(path) || !req.getMethod().equals("GET"))) {
+                        boolean known=List.of(REPORTS).contains(path);
+                        Errors.write(res,known?405:404,known?
+                                new Errors.Problem("METHOD_NOT_ALLOWED","Método não permitido.",null):
+                                new Errors.Problem("NOT_FOUND","Rota desconhecida.",null),mapper);
                         return;
                     }
                     if (path.equals("/orders") || path.startsWith("/orders/") || path.startsWith("/kitchen/") || path.startsWith("/cancellations")) {

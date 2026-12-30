@@ -478,10 +478,13 @@ class OrderingTest extends OrderingFixture {
     @Test @Timeout(120) void plans() throws Exception {
         sql.execute("create extension if not exists pg_stat_statements");
         sql.update("""
-                insert into customer_order(id,tenant_id,number,service_type,customer_label,opened_by,status,closed_by,closed_at)
+                insert into customer_order(id,tenant_id,number,service_type,customer_label,opened_by,status,closed_by,closed_at,
+                    closed_operational_date,service_fee_applied,service_fee_percentage_snapshot,service_fee_amount_snapshot)
                 select gen_random_uuid(),?,lpad(n::text,9,'0'),'COUNTER','B',?,
                 case when n<=100 then 'OPEN' else 'CLOSED' end,case when n>100 then cast(? as uuid) end,
-                case when n>100 then clock_timestamp()+interval '1 minute' end from generate_series(1,10000) n
+                case when n>100 then clock_timestamp()+interval '1 minute' end,case when n>100 then current_date end,
+                case when n>100 then false end,case when n>100 then 0 end,case when n>100 then 0 end
+                from generate_series(1,10000) n
                 """,a,ownerId,ownerId);
         sql.update("""
                 insert into order_batch(id,tenant_id,order_id,sent_by)

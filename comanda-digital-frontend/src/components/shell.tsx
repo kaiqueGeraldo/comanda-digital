@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import {
+  ChartColumn,
   CircleX,
   ArrowUpRight,
   BookOpen,
@@ -29,6 +30,7 @@ type Link = [string, string, LucideIcon, string?];
 const management: Link[] = [
   ["/gestao", "Visão geral", LayoutDashboard],
   ["/gestao/cardapio", "Cardápio", BookOpen, "Organize categorias, preços e destinos de preparo."],
+  ["/gestao/relatorios", "Relatórios", ChartColumn, "Confira vendas, recebimentos e turnos por período."],
   ["/gestao/cancelamentos", "Cancelamentos", CircleX, "Revise solicitações e consulte decisões."],
   ["/gestao/mesas", "Mesas", Grid2X2, "Cadastre mesas e defina a capacidade de cada uma."],
   ["/gestao/equipe", "Equipe", Users, "Gerencie os acessos e perfis da equipe."],
@@ -135,7 +137,7 @@ export function Shell({ user, path, children }: { user: Account; path: string; c
         group("Administração", admin)
       ) : (
         <>
-          {user.role !== "CASHIER" && group("Gestão", management)}
+          {["OWNER","MANAGER"].includes(user.role) && group("Gestão", management)}
           {group("Operação", user.role === "CASHIER" ? operation.slice(2) : operation)}
         </>
       )}

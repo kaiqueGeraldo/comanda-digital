@@ -2,7 +2,6 @@ package br.com.comanda.billing;
 
 import br.com.comanda.shared.ApiFailure;
 import java.math.*;
-import java.time.*;
 
 final class Settlement {
     static final BigDecimal ZERO=new BigDecimal("0.00");
@@ -17,11 +16,6 @@ final class Settlement {
         if (value.scale()!=2 || value.precision()>31)
             throw new ApiFailure(409,"ORDER_LIMIT_EXCEEDED","Valor fora do limite.");
         return value.toPlainString();
-    }
-
-    static LocalDate day(Instant at,ZoneId zone,LocalTime cut) {
-        var local=at.atZone(zone);
-        return local.toLocalDate().minusDays(local.toLocalTime().isBefore(cut)?1:0);
     }
 
     static BigDecimal fee(BigDecimal subtotal,BigDecimal rate) {

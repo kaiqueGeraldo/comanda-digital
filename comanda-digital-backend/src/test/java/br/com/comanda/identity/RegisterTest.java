@@ -109,9 +109,15 @@ class RegisterTest extends OrderingFixture {
         send(waiter,order+"/batches",batch(0),201);
         sql.execute("alter table payment disable trigger check_open");
         sql.execute("alter table payment drop constraint ck_payment_date, drop constraint ck_payment_shift");
+        sql.execute("alter table customer_order drop constraint ck_order_closed_day");
         sql.update(LEGACY_PAYMENT,a,id(order),ownerId);
         sql.update("update customer_order set status='CLOSED',closed_by=?,closed_at=clock_timestamp() where id=?",ownerId,id(order));
         var detail=read(order);
+        var summary=read("/reports/summary");
+        assertTrue(summary.at("/undated/hasClosedOrders").asBoolean());
+        assertTrue(summary.at("/undated/hasConfirmedPayments").asBoolean());
+        assertEquals("0.00",summary.at("/receipts/appliedAmount").asString());
+        assertFalse(call("GET","/reports/summary",other,null,200).at("/undated/hasClosedOrders").asBoolean());
         var payment=detail.get("payments").get(0);
         assertTrue(payment.get("shiftId").isNull());
         assertTrue(payment.get("operationalDate").isNull());

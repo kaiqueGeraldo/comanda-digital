@@ -39,9 +39,8 @@ export function Transfer({order,targets,act,disabled}:{order:Detail;targets:Dest
   </>;
 }
 
-const date=(value:string)=>new Date(value).toLocaleString("pt-BR");
-
-export function History({entry:r,print=false}:{entry:Cancellation;print?:boolean}) {
+export function History({entry:r,print=false,zone}:{entry:Cancellation;print?:boolean;zone?:string}) {
+  const date=(value:string)=>new Date(value).toLocaleString("pt-BR",{timeZone:zone});
   if(print) return r.decidedAt?<p>{labels[r.status]} · {r.quantity} un. · {date(r.decidedAt)}</p>:null;
   return <div className="request-history">
     <b>{labels[r.status]} · {r.quantity} un. {r.deliveredException&&" · Exceção após entrega"}</b>

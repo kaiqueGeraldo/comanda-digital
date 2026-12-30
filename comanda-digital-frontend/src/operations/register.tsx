@@ -55,7 +55,8 @@ export function Register({current,select,confirm,disabled}:{current:Current;sele
   </Card>;
 }
 
-export function Reconciliation({report,store,confirm,disabled,fresh}:{
+export function Reconciliation({report,store,confirm,disabled,fresh,zone}:{
+  zone?:string;
   report:Report;store:string;confirm:Confirm;disabled:boolean;fresh:boolean;
 }) {
   const [inputs,setInputs]=useState<Record<string,string>>({});
@@ -73,8 +74,8 @@ export function Reconciliation({report,store,confirm,disabled,fresh}:{
   });
   const content=<section className="financial">
     <h3>Dia operacional · {shift.operationalDate}</h3>
-    <p>Abertura {new Date(shift.openedAt).toLocaleString("pt-BR")}</p>
-    {closed&&<p>Fechamento {new Date(shift.closedAt).toLocaleString("pt-BR")}</p>}
+    <p>Abertura {new Date(shift.openedAt).toLocaleString("pt-BR",{timeZone:zone})}</p>
+    {closed&&<p>Fechamento {new Date(shift.closedAt).toLocaleString("pt-BR",{timeZone:zone})}</p>}
     <p>Fundo {money(shift.openingFloat)} · Dinheiro aplicado {money(totals.cashAppliedAmount)}</p>
     <p>Suprimentos {money(totals.depositAmount)} · Sangrias {money(totals.withdrawalAmount)}</p>
     <p>{totals.paymentCount} pagamentos · {totals.movementCount} movimentos</p>

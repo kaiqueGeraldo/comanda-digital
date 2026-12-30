@@ -12,6 +12,7 @@ export async function matrix(api:APIRequestContext,origin:string,role:string) {
   const close={version:0,expectedTotals,countedAmounts:amounts};
   const scope:Record<string,string>={manager:"sckg",owner:"sckg",waiter:s,kitchen:k,cashier:c,admin:""};
   const routes:[string,string,object?][]=[
+    ["/reports/summary","g"],["/reports/products","g"],["/reports/shifts","g"],["/reports/orders","g"],["/reports/cancellations","g"],
     ["/cancellations","g"],[order+"/transfers",s,{version:0,fromTableId:id,toTableId:randomUUID(),expectedFromLabel:"01",expectedToLabel:"12"}],
     ["/orders/items/"+id+"/cancellations",s,{orderId:id,orderVersion:0,itemVersion:0,quantity:1,reason:"Teste",deliveredException:false}],
     ["/cancellations/"+id+"/decision","g",{orderId:id,itemId:id,orderVersion:0,itemVersion:0,version:0,decision:"APPROVE"}],
@@ -24,6 +25,7 @@ export async function matrix(api:APIRequestContext,origin:string,role:string) {
     [order+"/payments",c,{version:0,receivedAmount:"1.00",method:"PIX",shiftId:id}],
     ["/orders/items/"+id+"/deliver",s,{version:2}],["/kitchen/items/"+id+"/advance",k,{version:0,productionStatus:"READY"}],
   ];
+  expect((await api.get("/gestao/relatorios")).status()).toBe(scope[role].includes("g")?200:403);
   for(const [url,group,data] of routes) {
     const res=await api.fetch("/api"+url,{method:data?"POST":"GET",data,headers:{Origin:origin,"Idempotency-Key":randomUUID()}});
     const allowed=[...group].some(g=>scope[role].includes(g));
@@ -95,21 +97,21 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await expect(till.getByText(/Turno aberto/)).toBeVisible();
   const {shift:{shiftId}}=await (await owner.get("/api/cash-register/shifts/current")).json();
   const {serviceFeePercentage}=await (await owner.get("/api/store/settings")).json();
-  const printBoth=async(title:string,adjusted=false)=>{
+  const printBoth=async(title:string,adjusted=false,device=till)=>{
     console.log("CD-007 · impressão de "+title);
     for(const format of ["thermal-80mm","a4-doc"]) {
-      await till.getByLabel("Formato de impressão").selectOption(format);
-      await till.evaluate(()=>{
+      await device.getByLabel("Formato de impressão").selectOption(format);
+      await device.evaluate(()=>{
         window.print=()=>{
           const paper=document.querySelector(".paper")!.cloneNode(true);
           document.body.appendChild(paper);
         };
       });
-      const button=till.getByRole("button",{name:"Imprimir "+title});
+      const button=device.getByRole("button",{name:"Imprimir "+title});
       await button.click();
       await expect(button).toBeFocused();
-      await till.emulateMedia({media:"print"});
-      const paper=till.locator(".paper."+format);
+      await device.emulateMedia({media:"print"});
+      const paper=device.locator(".paper."+format);
       await expect(paper).toBeVisible();
       await expect(paper).toContainText(title,{ignoreCase:true});
       if(adjusted){
@@ -117,12 +119,15 @@ export async function ordering(browser:Browser,origin:string,password:string,own
         await expect(paper).toContainText("Aprovado");
         await expect(paper).not.toContainText("Motivo interno");
       }
-      await expect(till.locator(".top")).toBeHidden();
+      await expect(device.locator(".top")).toBeHidden();
+      await expect(device.locator(".reports")).toBeHidden();
+      await expect(paper.locator("button,select,input")).toHaveCount(0);
+      await expect(paper).not.toContainText("Motivo interno");
       expect(await paper.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
-      const pdf=await till.pdf({preferCSSPageSize:true,...(format==="thermal-80mm"?{width:"80mm",height:"250mm"}:{format:"A4"})});
+      const pdf=await device.pdf({preferCSSPageSize:true,...(format==="thermal-80mm"?{width:"80mm",height:"250mm"}:{format:"A4"})});
       expect(pdf.byteLength).toBeGreaterThan(1000);
-      await till.evaluate(()=>document.querySelector(".paper")!.remove());
-      await till.emulateMedia({media:"screen"});
+      await device.evaluate(()=>document.querySelector(".paper")!.remove());
+      await device.emulateMedia({media:"screen"});
     }
   };
   const first=floor.getByRole("button",{name:/Mesa 01.*Livre/});
@@ -500,6 +505,32 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await expect(till.getByRole("button",{name:"Imprimir conferência de turno"})).toBeVisible();
   await printBoth("conferência de turno");
   await till.keyboard.press("Escape");
+  const reports=await session("manager",360);
+  const connections:string[]=[];
+  await reports.goto("about:blank");
+  reports.on("request",r=>{if(r.url().includes("/events/"))connections.push(r.resourceType());});
+  await reports.goto("/gestao/relatorios");
+  await expect(reports.getByText("Vendas fechadas")).toBeVisible();
+  for(const width of [360,820,1280]){
+    await reports.setViewportSize({width,height:880});
+    for(const tab of ["Produtos mais vendidos","Cancelamentos","Turnos","Comandas"]){
+      await click(reports,tab);
+      await expect(reports.getByText(/Lista consultada em/)).toBeVisible();
+      await fits(reports);
+    }
+  }
+  for(const [tab,button,title] of [["Comandas","Ver comanda","pré-conta"],["Turnos","Ver conferência","conferência de turno"]]){
+    await click(reports,tab);
+    const trigger=reports.getByRole("button",{name:button,exact:true}).first();
+    await trigger.focus();
+    await reports.keyboard.press("Enter");
+    await expect(reports.getByLabel("Formato de impressão")).toBeVisible();
+    await printBoth(title,false,reports);
+    await reports.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  }
+  expect(connections).toEqual([]);
+  await reports.context().close();
   const team=await (await owner.get("/api/store/team")).json();
   const cook=team.items.find((row:{role:string})=>row.role==="KITCHEN");
   expect((await owner.patch("/api/store/team/"+cook.id+"/status",{headers,data:{active:false,version:cook.version}})).status()).toBe(200);

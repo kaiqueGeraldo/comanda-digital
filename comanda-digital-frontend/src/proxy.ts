@@ -26,7 +26,9 @@ export async function proxy(req: NextRequest) {
     if (user.mustChangePassword) return redirect("/alterar-senha");
     const target = destination(user);
     if (!permitted(user,req.nextUrl.pathname.split("/")[1])) return notice(403,"Acesso negado",target,"Voltar ao início");
-    return NextResponse.next();
+    const next=NextResponse.next();
+    if(req.nextUrl.pathname==="/gestao/relatorios") next.headers.set("Cache-Control","private, no-store");
+    return next;
   } catch {
     return retry();
   }

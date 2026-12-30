@@ -105,7 +105,7 @@ record Payments(Commands commands,Orders orders,Register register,org.springfram
         changes.put("version",Map.of("before",order.version(),"after",result.get("version")));
         audit.record(ctx.audit(),tenant,"PAYMENT",id,"PAYMENT_CONFIRMED",changes);
         events.publishEvent(br.com.comanda.shared.Signal.order(tenant,"PAYMENT_CONFIRMED",target));
-        orders.settle(ctx,order,fee,end,at);
+        orders.settle(ctx,order,fee,end,at,settings.calendar());
         result.putAll(Map.of("paymentId",id,"confirmedAt",at.toInstant(),"paymentStatus","CONFIRMED",
                 "receivedBy",ctx.actor(),"subtotal",subtotal.toPlainString(),"total",total.toPlainString(),
                 "paidAmount",paid.add(portion.applied()).toPlainString()));

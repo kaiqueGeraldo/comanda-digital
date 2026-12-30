@@ -21,30 +21,29 @@ import static br.com.comanda.billing.Settlement.*;
 @RequestMapping("/cash-register/shifts")
 class Register {
     private final JdbcTemplate db;
+    private final CalendarService calendars;
     private final Commands commands;
     private final Audit audit;
     private final ApplicationEventPublisher events;
 
-    Register(JdbcTemplate db,Commands commands,Audit audit,ApplicationEventPublisher events) {
+    Register(CalendarService calendars,JdbcTemplate db,Commands commands,Audit audit,ApplicationEventPublisher events) {
         this.db=db;
+        this.calendars=calendars;
         this.commands=commands;
         this.audit=audit;
         this.events=events;
     }
 
-    record Settings(ZoneId zone,LocalTime cut,boolean waiter,BigDecimal rate) {
-        LocalDate date(Timestamp at) { return day(at.toInstant(),zone,cut); }
+    record Settings(BusinessCalendar calendar,boolean waiter,BigDecimal rate) {
+        LocalDate date(Timestamp at) { return calendar.day(at.toInstant()); }
         void authorize(Account actor) {
             if ("WAITER".equals(actor.role()) && !waiter) throw ApiFailure.denied();
         }
     }
 
     Settings settings(UUID tenant) {
-        return db.queryForObject("""
-                select timezone,business_day_start,allow_waiter_close_order,service_fee_percentage
-                from tenant_settings s join tenant t on t.id=s.tenant_id where tenant_id=? for share of s
-                """,(r,n)->new Settings(ZoneId.of(r.getString(1)),r.getObject(2,LocalTime.class),
-                r.getBoolean(3),r.getBigDecimal(4)),tenant);
+        var p=calendars.preferences(tenant);
+        return new Settings(p.calendar(),p.waiter(),p.rate());
     }
 
     record Shift(UUID shiftId,String status,UUID openedBy,Instant openedAt,String openingFloat,LocalDate operationalDate,

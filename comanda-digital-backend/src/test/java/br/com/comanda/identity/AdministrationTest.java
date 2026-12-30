@@ -166,6 +166,8 @@ class AdministrationTest extends ApiFixture {
             assertFalse(audit.contains(value) || logs.getAll().contains(value));
     }
 
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
+
     @Test void migrationAndConstraints() {
         var flyway = Flyway.configure().dataSource(dataSource).schemas("legacy").target("1").load();
         flyway.migrate();
@@ -223,7 +225,7 @@ class AdministrationTest extends ApiFixture {
                     jsonb_build_object('batchId',id) from legacy.order_batch
                 """);
         String history="""
-                select to_jsonb(o)-array['service_fee_applied','service_fee_percentage_snapshot','service_fee_amount_snapshot'] as orders,to_jsonb(b) as batches,to_jsonb(p)-array['shift_id','operational_date'] as payment,to_jsonb(r) as reservation,
+                select to_jsonb(o)-array['closed_operational_date','service_fee_applied','service_fee_percentage_snapshot','service_fee_amount_snapshot'] as orders,to_jsonb(b) as batches,to_jsonb(p)-array['shift_id','operational_date'] as payment,to_jsonb(r) as reservation,
                   to_jsonb(i)-array['item_type','pizza_size_id','size_name_snapshot','pricing_rule_snapshot',
                     'base_price_snapshot','addons_price_snapshot','flavor_count','option_count'] as item
                 from legacy.customer_order o left join legacy.order_batch b on b.order_id=o.id
@@ -243,19 +245,91 @@ class AdministrationTest extends ApiFixture {
                 insert into legacy.cash_register_shift(id,tenant_id,opened_by,opened_at,operational_date,opening_float)
                 select gen_random_uuid(),tenant_id,id,now(),current_date,0 from legacy.user_account
                 """);
+        assertEquals(frozen,sql.queryForList(history));
+        tx.executeWithoutResult(state->{
+            sql.execute("set local search_path=legacy");
+            sql.execute("""
+                    insert into payment(id,tenant_id,order_id,received_by,method,received_amount,applied_amount,shift_id,operational_date)
+                    select gen_random_uuid(),o.tenant_id,o.id,o.opened_by,'PIX',48,48,s.id,current_date
+                    from customer_order o join cash_register_shift s on s.tenant_id=o.tenant_id where o.status='CLOSING';
+                    update customer_order set status='CLOSED',closed_at=clock_timestamp(),closed_by=opened_by,
+                    service_fee_applied=false,service_fee_percentage_snapshot=10,service_fee_amount_snapshot=0 where status='CLOSING'
+                    """);
+        });
+        var beforeV8=sql.queryForList(history);
+        Flyway.configure().dataSource(dataSource).schemas("legacy").target("7").load().migrate();
+        var v7=sql.queryForList("select version,checksum from legacy.flyway_schema_history where version is not null order by version");
+        sql.update("""
+                insert into legacy.cancellation_request(id,tenant_id,order_item_id,quantity,reason,status,delivered_exception,
+                    requested_by,requested_at,decided_by,decided_at,version)
+                select gen_random_uuid(),b.tenant_id,i.id,1,'Erro','APPROVED',true,b.sent_by,b.sent_at,b.sent_by,b.sent_at,1
+                from legacy.order_item i join legacy.order_batch b on b.id=i.batch_id join legacy.customer_order o on b.order_id=o.id
+                where o.status='OPEN' and i.production_status='DELIVERED'
+                """);
+        sql.update("""
+                insert into legacy.cancellation_request(id,tenant_id,order_item_id,quantity,reason,status,delivered_exception,
+                    requested_by,requested_at,version)
+                select gen_random_uuid(),b.tenant_id,i.id,1,'Erro','REQUESTED',false,b.sent_by,b.sent_at,0
+                from legacy.order_item i join legacy.order_batch b on b.id=i.batch_id join legacy.customer_order o on b.order_id=o.id
+                where o.status='OPEN' and i.production_status='PENDING'
+                """);
+        long ddl=System.nanoTime();
+        var lsn=sql.queryForObject("select pg_current_wal_insert_lsn()::text",String.class);
         assertEquals(1,upgrade.migrate().migrationsExecuted);
+        System.out.println("V8 ms="+(System.nanoTime()-ddl)/1000000+" WAL="+sql.queryForObject(
+                "select pg_wal_lsn_diff(pg_current_wal_insert_lsn(),?::pg_lsn)",Long.class,lsn));
         upgrade.validate();
         assertEquals(v6,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version<'7' order by version"));
         assertEquals(2,count("legacy.cash_register_shift"));
         assertEquals(0,count("legacy.table_transfer"));
-        assertEquals(0,count("legacy.cancellation_request"));
-        assertEquals(checksums,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version not in ('5','6','7') order by version"));
-        assertEquals(frozen,sql.queryForList(history));
+        assertEquals(4,count("legacy.cancellation_request where decided_operational_date is null"));
+        assertEquals(v7,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version<'8' order by version"));
+        assertThrows(org.springframework.dao.DataAccessException.class,()->sql.update("update legacy.customer_order set closed_operational_date=current_date where status='CLOSED'"));
+        assertThrows(org.springframework.dao.DataAccessException.class,()->sql.update("update legacy.cancellation_request set decided_operational_date=current_date"));
+        assertEquals(checksums,sql.queryForList("select version,checksum from legacy.flyway_schema_history where version not in ('5','6','7','8') order by version"));
+        assertEquals(beforeV8,sql.queryForList(history));
         assertEquals(24,count("legacy.order_item where item_type='SIMPLE' and base_price_snapshot=6 and addons_price_snapshot=0"));
         assertEquals(0,upgrade.migrate().migrationsExecuted);
         assertEquals(before,sql.queryForList(snapshot));
         assertEquals(catalog,sql.queryForList(menu));
         assertEquals(2,count("legacy.user_account where version=0"));
+        tx.executeWithoutResult(state->{
+            sql.execute("set local search_path=legacy");
+            var actor=sql.queryForObject("select id from user_account where active",UUID.class);
+            var tenant=sql.queryForObject("select tenant_id from user_account where active",UUID.class);
+            try {
+                var bearer=token(actor);
+                var day=sql.queryForObject("select current_date::text",String.class);
+                String path="/reports/summary?date="+day;
+                var initial=call("GET",path,bearer,null,200);
+                var plan=sql.queryForList("""
+                        explain (analyze,buffers) select
+                        exists(select from customer_order where tenant_id=? and status='CLOSED' and closed_operational_date is null),
+                        exists(select from customer_order where tenant_id=? and status='CANCELLED' and closed_operational_date is null),
+                        exists(select from payment where tenant_id=? and operational_date is null and status='CONFIRMED'),
+                        exists(select from cancellation_request where tenant_id=? and status in ('APPROVED','REJECTED') and decided_operational_date is null)
+                        """,String.class,tenant,tenant,tenant,tenant);
+                System.out.println("V8 legacy "+plan.getFirst()+" "+plan.get(1)+" "+plan.getLast());
+                for(String flag:List.of("hasClosedOrders","hasCancelledOrders","hasConfirmedPayments","hasDecisions"))
+                    assertTrue(initial.get("undated").get(flag).asBoolean());
+                assertEquals("48.00",initial.at("/receipts/appliedAmount").asString());
+                assertEquals("0.00",initial.at("/sales/total").asString());
+                assertEquals(0,initial.at("/cancellations/approvedCount").asInt());
+                sql.update("""
+                        update cancellation_request set status='REJECTED',decision_reason='Manter',version=1,
+                        decided_at=clock_timestamp(),decided_by=requested_by,decided_operational_date=current_date
+                        where status='REQUESTED' and tenant_id=?
+                        """,tenant);
+                sql.update("""
+                        update customer_order set status='CLOSED',closed_by=opened_by,closed_at=clock_timestamp(),
+                        closed_operational_date=current_date,service_fee_applied=false,service_fee_percentage_snapshot=10,
+                        service_fee_amount_snapshot=0 where status='OPEN' and tenant_id=?
+                        """,tenant);
+                var after=call("GET",path,bearer,null,200);
+                assertEquals("42.00",after.at("/sales/subtotal").asString());
+                assertEquals(1,after.at("/cancellations/rejectedCount").asInt());
+            } catch(Exception ex) {throw new AssertionError(ex);}
+        });
         sql.update("update legacy.tenant_settings set service_fee_percentage=10,version=0");
         assertEquals(2,count("""
                 legacy.tenant t join legacy.tenant_settings s on t.id=s.tenant_id

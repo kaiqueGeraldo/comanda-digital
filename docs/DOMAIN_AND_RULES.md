@@ -1,6 +1,13 @@
 # Domínio e regras do v1
 
-## Limite operacional até o CD-008
+## Limite operacional até o CD-009
+
+No [CD-009](slices/CD-009.md), gerente e proprietário consultam a própria unidade em Gestão → Relatórios. O dia muda no minuto de corte local. Semana começa na segunda-feira e pode atravessar o ano. Cada fato conserva a data operacional atribuída na gravação, inclusive quando o fuso ou o corte mudam.
+
+- A venda pertence ao encerramento pago. O ticket médio usa o total com serviço por comanda paga, arredondado ao centavo por HALF_UP. O ranking usa a receita sem serviço e a quantidade líquida de todas as aprovações, inclusive anteriores à V8. O nome vem do último lançamento válido do período e a categoria é a atual.
+- Cada recebimento pertence à confirmação e usa o valor aplicado após troco. Suprimentos e sangrias pertencem ao dia de cada movimento. O turno aparece pela abertura com todos os lançamentos. Conferir cada meio separadamente.
+- Aprovações, exceções e rejeições pertencem ao dia da decisão. Comandas canceladas pertencem ao encerramento e ficam separadas das decisões. Um item aprovado em dois dias conta uma vez no intervalo conjunto.
+- Cada grupo sem data fica fora dos totais e das listas daquele eixo. O aviso cobre a unidade inteira. Uma parcela datada continua visível mesmo quando falta o dia da venda. Ver [cenários medidos](slices/CD-009-medicoes.md).
 
 No [CD-008](slices/CD-008.md), a troca de mesa conserva a comanda e a sacola. Cancelamentos em mesa ou balcão exigem comanda aberta ou fechando, sem recebimentos. Toda pendência suspende inclusive a primeira parcela e o recebimento com exceção de preparo.
 
