@@ -44,3 +44,19 @@ it("reúne o catálogo por páginas de 100 sem consulta por categoria",async()=>
   expect(result.current.data?.items[100]).toBe(100);
   expect(api.mock.calls.map(([url])=>url)).toEqual(["/api/orders/products?size=100&page=0","/api/orders/products?size=100&page=1"]);
 });
+
+it("CD-010 faz duas consultas de contingência a cada 5 s e para ao desmontar",async()=>{
+  vi.useFakeTimers();
+  const api=vi.fn(async()=>Response.json("estado"));
+  vi.stubGlobal("fetch",api);
+  const {unmount}=renderHook(()=>useView("/orders",0));
+  for(let n=1;n<=2;n++){
+    await act(()=>vi.advanceTimersByTimeAsync(4999));
+    expect(api).toHaveBeenCalledTimes(n);
+    await act(()=>vi.advanceTimersByTimeAsync(1));
+    expect(api).toHaveBeenCalledTimes(n+1);
+  }
+  unmount();
+  await act(()=>vi.advanceTimersByTimeAsync(15000));
+  expect(api).toHaveBeenCalledTimes(3);
+});

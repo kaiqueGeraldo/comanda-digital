@@ -163,7 +163,7 @@ test("sessões, gestão, atendimento, preparo e pagamento em 360, 820 e 1280 px"
     if (width === 360) {
       // Somente no volume efêmero do script. O hash permanece no PostgreSQL.
       if (!/^cd002-test-[a-f0-9]{32}$/.test(process.env.COMPOSE_PROJECT_NAME ?? "")) throw new Error("Exige Compose de teste");
-      execFileSync("docker",["compose","exec","-T","db","psql","-U","comanda","-v","ON_ERROR_STOP=1"], {
+      execFileSync("docker",["exec","-i",process.env.CD_DB_ID!,"psql","-U","comanda","-v","ON_ERROR_STOP=1"], {
         input: "insert into user_account(id,tenant_id,name,email,password_hash,role,active,must_change_password) " +
           "select gen_random_uuid(),tenant_id,r,lower(r)||'@example.test',password_hash,r,true,false " +
           "from user_account cross join unnest(array['MANAGER','WAITER','KITCHEN','CASHIER']) as roles(r) " +

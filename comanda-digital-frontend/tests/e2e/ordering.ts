@@ -379,8 +379,9 @@ export async function ordering(browser:Browser,origin:string,password:string,own
   await kitchen.waitForTimeout(5500);
   expect(kitchenReads).toBe(0);
   if (!/^cd002-test-[a-f0-9]{32}$/.test(process.env.COMPOSE_PROJECT_NAME ?? "")) throw new Error("Exige Compose descartável");
-  execFileSync("docker",["compose","restart","api"],{stdio:"ignore"});
+  execFileSync("docker",["restart","--time","45",process.env.CD_API_ID!],{stdio:"ignore"});
   await expect(kitchen.locator(".sync")).not.toHaveText(/Conectado/);
+  await expect.poll(async()=>fetch("http://127.0.0.1:"+process.env.CD_API_PORT+"/health",{signal:AbortSignal.timeout(4000)}).then(r=>r.status).catch(()=>0),{timeout:180000}).toBe(200);
   await expect(kitchen.locator(".sync")).toHaveText(/Conectado/,{timeout:90000});
   await expect(kitchen.getByText(/SSE-05/)).toBeVisible();
   await expect(kitchen.locator(".production.new")).toHaveCount(0);

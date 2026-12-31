@@ -1,8 +1,8 @@
 #Requires -Version 7.0
-param([switch]$Desenvolvimento)
+param([switch]$Desenvolvimento,[switch]$Homologacao)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
-$keys = 'DB_PASSWORD','JWT_SECRET','ADMIN_EMAIL','ADMIN_PASSWORD','COMPOSE_PROJECT_NAME','CD_E2E_DEV','CD_API_PORT','CD_WEB_PORT','APP_ORIGIN','PUBLIC_API_URL'
+$keys = 'CD_DB_ID','CD_API_ID','DB_PASSWORD','JWT_SECRET','ADMIN_EMAIL','ADMIN_PASSWORD','COMPOSE_PROJECT_NAME','CD_E2E_DEV','CD_API_PORT','CD_WEB_PORT','APP_ORIGIN','PUBLIC_API_URL'
 $server = $null
 $previous = @{}
 foreach ($key in $keys) { $previous[$key] = [Environment]::GetEnvironmentVariable($key) }
@@ -52,7 +52,17 @@ try {
     $count = docker compose exec -T db psql -U comanda -Atc 'select count(*) from user_account'
     if ($count -ne '1') { throw 'Provisionamento incorreto.' }
     Set-Location comanda-digital-frontend
-    npm run test:e2e
+    $env:CD_DB_ID = docker compose ps -q db
+    $env:CD_API_ID = docker compose ps -q api
+    if (!$env:CD_DB_ID -or !$env:CD_API_ID) { throw 'Contêineres ausentes.' }
+    $dbPassword,$jwtSecret=$env:DB_PASSWORD,$env:JWT_SECRET
+    $env:DB_PASSWORD=$env:JWT_SECRET=$null
+    try {
+        if ($Homologacao) { npm run test:e2e -- homologation.spec.ts --output=test-results/homologation }
+        else { npm run test:e2e -- session.spec.ts --output=test-results/regression }
+    } finally {
+        $env:DB_PASSWORD,$env:JWT_SECRET=$dbPassword,$jwtSecret
+    }
     if ($LASTEXITCODE) { throw 'Falha no Playwright.' }
 } finally {
     if ($server -and !$server.HasExited) {

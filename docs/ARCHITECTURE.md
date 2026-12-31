@@ -84,3 +84,9 @@ O navegador solicita o resumo e a seção ativa em sequência, sem stream ou pol
 ## Execução e deploy
 
 Localmente, `iniciar.ps1` prepara API e PostgreSQL via Docker Compose e inicia Next.js pelo npm. Em produção, frontend e BFF na Vercel, API em contêiner no Railway e PostgreSQL em rede privada. Apenas o stream longo vai diretamente do navegador à API. Validar CORS, expiração, buffering e reconexão no ambiente real antes do piloto. Segredos por ambiente. CI executa testes e builds antes de qualquer publicação.
+
+### Recuperação e encerramento do CD-010
+
+A API em réplica única drena streams no fechamento do contexto, antes da espera do servidor HTTP. A reserva de stream anterior à drenagem não autoriza um novo AsyncContext durante a parada. Encerrar o processo perde avisos transitórios. A reconciliação REST continua obrigatória. A sonda usa PORT (8180 por padrão), readiness e validação JDBC com limite de um segundo após a aquisição. A validação do pool também tem limite de um segundo. Conexões lentas podem ser descartadas durante degradação da rede.
+
+O backup lógico do PostgreSQL 17 captura a visão MVCC, incluindo histórico Flyway, autoria e reservas idempotentes. A comparação ordenada custa ordenação por tabela e leitura integral. Monitorar retenção de versões, temporários e disco. O intervalo desde a última cópia determina a exposição a perda. Antes de reabrir após restauração, rotacionar JWT_SECRET e conciliar pagamentos com a loja. Ver [procedimento](slices/CD-010.md) e [evidências](slices/CD-010-homologacao.md).

@@ -68,6 +68,7 @@ public class EventRegistry {
     private final ObjectMapper mapper;
     private final ApplicationEventPublisher events;
     private long generation;
+    private boolean draining;
 
     static int limit(Environment env,String key,int value) {
         int n=env.getProperty("events."+key,Integer.class,value);
@@ -147,6 +148,10 @@ public class EventRegistry {
     }
 
     public synchronized void activate(Reservation entry, HttpServletRequest request, HttpServletResponse response) {
+        if (draining) {
+            remove(entry);
+            throw new ApiFailure(503, "UNAVAILABLE", "Serviço indisponível. Tente novamente.");
+        }
         if (!streams.accounts.getOrDefault(entry.access.actor,Set.of()).contains(entry) ||
                 !time.instant().isBefore(entry.deadline)) {
             remove(entry);
@@ -217,6 +222,12 @@ public class EventRegistry {
             try { target.offer(frame); }
             catch (RuntimeException failure) { target.stop(); }
         }
+    }
+
+    @org.springframework.context.event.EventListener(org.springframework.context.event.ContextClosedEvent.class)
+    synchronized void drain() {
+        draining=true;
+        List.copyOf(active.keySet()).forEach(this::remove);
     }
 
     @PreDestroy synchronized void shutdown() {

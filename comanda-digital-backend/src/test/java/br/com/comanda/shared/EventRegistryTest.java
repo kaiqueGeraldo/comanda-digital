@@ -98,4 +98,37 @@ class EventRegistryTest {
         registry.revoke(new AccountCut(actor,3));
         assertEquals(3,registry.consume(next.ticket()).access().version());
     }
+    @Test void defaultCapacityReleasesAfterRevocation() {
+        for(boolean streams:List.of(false,true)) {
+            var defaults=new EventRegistry(null,e->{},new MockEnvironment(),clock);
+            try {
+                java.util.function.Consumer<Access> add=user->{
+                    var issued=defaults.issue(user);
+                    if(streams) defaults.reserve(defaults.consume(issued.ticket()));
+                };
+                int accountLimit=streams?6:8,tenantLimit=streams?64:256,totalLimit=streams?256:4096;
+                Access first=access(tenant,actor,60);
+                UUID store=tenant;
+                Access current=first;
+                for(int n=0;n<totalLimit;n++) {
+                    if(n>0 && n%tenantLimit==0) store=UUID.randomUUID();
+                    if(n>0 && n%tenantLimit%accountLimit==0) current=access(store,UUID.randomUUID(),60);
+                    add.accept(current);
+                    if(n+1==accountLimit) assertEquals(429,assertThrows(ApiFailure.class,()->add.accept(first)).status);
+                    if(n+1==tenantLimit) assertEquals(429,assertThrows(ApiFailure.class,()->add.accept(access(tenant,UUID.randomUUID(),60))).status);
+                }
+                var overflow=access(UUID.randomUUID(),UUID.randomUUID(),60);
+                assertEquals(429,assertThrows(ApiFailure.class,()->add.accept(overflow)).status);
+                defaults.revoke(new AccountCut(actor,3));
+                add.accept(overflow);
+            } finally { defaults.shutdown(); }
+        }
+    }
+
+    @Test void drainingRejectsPreviouslyReservedStream() {
+        var entry=registry.consume(registry.issue(access(tenant,actor,60)).ticket());
+        registry.reserve(entry);
+        registry.drain();
+        assertEquals(503,assertThrows(ApiFailure.class,()->registry.activate(entry,null,null)).status);
+    }
 }

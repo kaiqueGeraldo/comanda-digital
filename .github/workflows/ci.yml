@@ -1,12 +1,14 @@
-name: CD-009
+name: CD-010
 on: [push, pull_request]
 permissions:
   contents: read
 
 jobs:
-  verify:
+  backend-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
+    env:
+      COMPOSE_PROJECT_NAME: cd10-backend-verify-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -14,23 +16,96 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: API e PostgreSQL via Testcontainers
-        working-directory: comanda-digital-backend
-        run: sh mvnw -B clean verify
+      - working-directory: comanda-digital-backend
+        run: |
+          sha256sum -c ../scripts/migrations.sha256
+          test "$(find src/main/resources/db/migration -type f | wc -l)" = 8
+          sh mvnw -B clean verify
+  reporting-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      COMPOSE_PROJECT_NAME: cd10-reporting-load-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - working-directory: comanda-digital-backend
+        run: sh mvnw -B -Dtest=ReportingLoadTest -Dreports.load=true test
+  frontend-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: cd10-frontend-checks-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: comanda-digital-frontend/package-lock.json
-      - name: Verificar frontend
-        working-directory: comanda-digital-frontend
+      - working-directory: comanda-digital-frontend
         run: |
           npm ci
           npm run lint
           npm run typecheck
           npm test
           npm run build
+  e2e-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: cd10-e2e-regression-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: comanda-digital-frontend/package-lock.json
+      - working-directory: comanda-digital-frontend
+        run: |
+          npm ci
+          npm run build
           npx playwright install --with-deps chromium --only-shell
-      - name: Ambiente descartável, reinício e jornadas em celular, tablet e desktop
-        shell: pwsh
+      - shell: pwsh
         run: ./testar-e2e.ps1
+  homologation-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: cd10-homologation-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: comanda-digital-frontend/package-lock.json
+      - working-directory: comanda-digital-frontend
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium --only-shell
+      - shell: pwsh
+        run: ./testar-e2e.ps1 -Homologacao
+      - run: node scripts/probe.mjs
+      - run: node scripts/cut.mjs
+      - run: node scripts/interruption.mjs
+  dr-backup-restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: cd10-dr-backup-restore-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: comanda-digital-frontend/package-lock.json
+      - shell: pwsh
+        run: ./scripts/testar-dr.ps1

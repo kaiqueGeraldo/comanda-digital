@@ -25,11 +25,14 @@ abstract class OrderingFixture extends StoreFixture {
         kitchen=token(account(a,"KITCHEN"));
         cashier=token(account(a,"CASHIER"));
         shift=UUID.randomUUID();
+        if (!seedShift()) return;
         sql.update("""
                 insert into cash_register_shift(id,tenant_id,opened_by,opened_at,opening_float,operational_date)
                 values(?,?,?,clock_timestamp(),100,current_date)
                 """,shift,a,managerId);
     }
+
+    boolean seedShift() { return true; }
 
     JsonNode send(String actor,String path,Object body,int expected) throws Exception {
         return send(actor,path,body,expected,UUID.randomUUID());

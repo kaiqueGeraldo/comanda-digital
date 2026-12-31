@@ -1,5 +1,36 @@
 # Comanda Digital
 
+## Homologação e recuperação do [CD-010](docs/slices/CD-010.md)
+
+**Piloto No-Go.** Consulte as [medições locais, fichas e pendências](docs/slices/CD-010-homologacao.md). A homologação usa dados sintéticos e projetos descartáveis. A validação em staging e loja continua obrigatória.
+
+Com PowerShell 7, Node 24, Docker Compose, frontend compilado e Chromium instalado, execute na raiz:
+
+```powershell
+./testar-e2e.ps1
+./testar-e2e.ps1 -Homologacao
+node scripts/probe.mjs
+node scripts/cut.mjs
+node scripts/interruption.mjs
+./scripts/testar-dr.ps1
+```
+
+### Backup operacional
+
+Use um diretório pai privado em volume cifrado e um arquivo pgpass fora do repositório, com permissão 0600 ou ACL exclusiva do operador. Mantenha uma cópia cifrada fora do volume, com manifesto protegido separadamente e chave sob custódia independente. O hash verifica integridade apenas se o manifesto for confiável. Use rede privada com transporte protegido. Não cole senhas na linha de comando.
+
+Exemplo para clientes no contêiner postgres:17-alpine, em rede Docker isolada já existente. Substitua os identificadores e caminhos. O diretório final do backup deve ser novo. Provisionar o destino em outra instância com template0, locale e encoding compatíveis, papéis e concessões preparados, sem tráfego de aplicação.
+
+```powershell
+$common = @{ User='comanda'; Database='comanda'; Directory='/seguro/copia-001'; Network='rede-privada' }
+./scripts/backup-banco.ps1 @common -Server origem -EnvironmentName loja -PassFile /seguro/origem.pgpass -Build (git rev-parse HEAD)
+./scripts/restaurar-banco.ps1 @common -Server destino -EnvironmentName recuperacao -PassFile /seguro/destino.pgpass
+```
+
+Use -Native com binários PostgreSQL 17 no PATH para dispensar Docker. Com -Managed no restore, pg_restore omite proprietário e privilégios. Confira acesso com o papel real e reaplique concessões. A origem deve estar sem pg_stat_statements. Para compartilhar a visão com uma transação de conferência, exporte pg_export_snapshot() em REPEATABLE READ e passe -Snapshot e -SnapshotUtc mantendo a sessão aberta até o término do dump. Sem exportação, o manifesto registra o início da chamada como limite conservador.
+
+Siga o §7 da especificação. Pare escritas, preserve a origem, valide o restore isoladamente, **troque JWT_SECRET** antes de liberar o tráfego e exija novo login. Concilie cobranças posteriores à captura com comprovantes e autorização do gestor. Não refaça uma cobrança com base apenas na ausência de reserva restaurada.
+
 ## Relatórios do [CD-009](docs/slices/CD-009.md)
 
 Entre como proprietário ou gerente e abra **Gestão → Relatórios**. Hoje usa o fuso e o corte da unidade. Selecione Dia, Semana, Mês ou Ano e use Atualizar para consultar novamente. As vendas seguem o fechamento, os recebimentos seguem cada parcela e os turnos mostram toda a conferência pela abertura. Nas abas Comandas e Turnos, abra o detalhe para imprimir em A4 ou bobina de 80 mm.
