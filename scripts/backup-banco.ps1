@@ -12,7 +12,7 @@ New-Item -ItemType Directory -Path $work | Out-Null
 try {
     $version=Test-Server
     if ((Invoke-Query "select count(*) from pg_extension where extname='pg_stat_statements'") -ne '0') { throw 'Remova a extensão de diagnóstico da origem de produção.' }
-    $options=$connection+@('-Fc','-f','database.dump')
+    $options=$connection+@('-Fc','--lock-wait-timeout=30s','-f','database.dump')
     $utc=[datetimeoffset]::UtcNow
     if ($Snapshot) {
         if (!$SnapshotUtc -or $SnapshotUtc -gt $utc) { throw 'Informe o instante da captura.' }

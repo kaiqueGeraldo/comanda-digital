@@ -20,6 +20,12 @@ function Invoke-PgClient([string]$Program,[string[]]$Arguments) {
     if ($Native) {
         $psi.FileName=$Program
         $psi.Environment['PGPASSFILE']=$PassFile
+        if ($env:CD_BACKUP_CA) {
+            $psi.Environment['PGSSLMODE']='verify-full'
+            $psi.Environment['PGSSLROOTCERT']=$env:CD_BACKUP_CA
+            $psi.Environment['PGCONNECT_TIMEOUT']='15'
+            $psi.Environment['PGGSSENCMODE']='disable'
+        }
         $psi.WorkingDirectory=$work
         $params=$Arguments
     } else {

@@ -83,7 +83,7 @@ O navegador solicita o resumo e a seção ativa em sequência, sem stream ou pol
 
 ## Execução e deploy
 
-Localmente, `iniciar.ps1` prepara API e PostgreSQL via Docker Compose e inicia Next.js pelo npm. Em produção, frontend e BFF na Vercel, API em contêiner no Railway e PostgreSQL em rede privada. Apenas o stream longo vai diretamente do navegador à API. Validar CORS, expiração, buffering e reconexão no ambiente real antes do piloto. Segredos por ambiente. CI executa testes e builds antes de qualquer publicação.
+Localmente, `iniciar.ps1` prepara API e PostgreSQL via Docker Compose e inicia Next.js pelo npm. O alvo é um projeto Railway com ambiente separado por estágio, quatro serviços e uma réplica da API. Next.js standalone serve UI e BFF em contêiner sem root, Spring expõe REST privado e SSE público, PostgreSQL 17 fica sem proxy público e o cron horário envia cópias cifradas ao R2. O Next recebe apenas configuração de origens e porta. APP_ORIGIN é a origem HTTPS exata da UI em Next e Spring. API_URL=http://api.railway.internal:8180 usa HTTP na [rede privada WireGuard](https://docs.railway.com/networking/private-networking) sem TLS de aplicação nesse trecho. PUBLIC_API_URL é a origem HTTPS pública do Spring, sem caminho. Apenas o stream longo vai diretamente do navegador à API. Validar CORS, expiração, buffering e reconexão no ambiente real antes do piloto. Segredos por ambiente. CI executa testes e builds antes de qualquer publicação.
 
 ### Recuperação e encerramento do CD-010
 

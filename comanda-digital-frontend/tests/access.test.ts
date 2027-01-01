@@ -1,11 +1,24 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { access } from "../src/access";
 import { destination, permitted, type Identity } from "../src/session";
 
 const cookie = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => ({ cookies:async () => ({ get:cookie }) }));
 vi.mock("next/navigation", () => ({ redirect:(url:string) => { throw new Error(url); } }));
-afterEach(() => { vi.unstubAllGlobals(); cookie.mockReset(); });
+beforeEach(() => {
+  vi.stubEnv("APP_ORIGIN", "https://web.example.test");
+  vi.stubEnv("API_URL", "http://api.railway.internal:8180");
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); cookie.mockReset(); });
+
+it("preserva a sessão se o destino do BFF estiver mal configurado", async () => {
+  cookie.mockReturnValue({value:"test"});
+  vi.stubEnv("API_URL", "http://api.example.test");
+  const api = vi.fn();
+  vi.stubGlobal("fetch", api);
+  expect(await access("admin")).toBeNull();
+  expect(api).not.toHaveBeenCalled();
+});
 
 it("preserva a sessão em falha do SSR e redireciona apenas sem cookie ou em 401", async () => {
   const api = vi.fn();

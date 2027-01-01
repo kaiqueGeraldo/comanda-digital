@@ -9,6 +9,7 @@ import {setTimeout as sleep} from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import {id,api,secret,login,change,docker,start,lab} from './lab.mjs'
 import {seed,begin,resume,finish,command,shifts} from './journey.mjs'
+import {backupLocal} from './backup-local.mjs'
 
 const read=file=>readFileSync(new URL(file,import.meta.url),'utf8')
 const sqlArgs=(db,database='comanda')=>['exec','-i',db,'psql','-XqAt','-U','comanda','-v','ON_ERROR_STOP=1','-d',database]
@@ -68,6 +69,7 @@ async function proof(planned){
   if(r.status!==0)throw Error(script+' '+r.stderr.slice(-220))
  }
  let digest
+ const remoteProof=process.argv.includes('--local-s3')
  const t0=now(),utc=new Date().toISOString()
  try{
   const lines=createInterface({input:proc.stdout})
@@ -76,9 +78,13 @@ async function proof(planned){
   const [snapshot]=await first
   assert.match(snapshot,/^[A-F0-9-]+$/)
   digest=await compare(source,snapshot)
+  if(remoteProof){
+   proc.stdin.end('rollback;\n')
+   backupLocal(source,join(dir,'original'),build,sql)
+  }
   if(!planned)await command(stores[0].CASHIER,shifts+'/'+stores[0].shiftId+'/movements',{amount:'1.00',type:'DEPOSIT',reason:'Após captura'})
-  run('backup','db','original',['-Build',build,'-Snapshot',snapshot,'-SnapshotUtc',utc])
- }finally{proc.stdin.end('rollback;\n')}
+  if(!remoteProof)run('backup','db','original',['-Build',build,'-Snapshot',snapshot,'-SnapshotUtc',utc])
+ }finally{if(!proc.stdin.writableEnded)proc.stdin.end('rollback;\n')}
  const dump=now()-t0
  console.log('Backup concluído',dump)
  cpSync(join(dir,'original'),join(dir,'copy'),{recursive:true})
@@ -92,6 +98,7 @@ async function proof(planned){
   try{docker('exec',target,'pg_isready','-h','127.0.0.1','-U','comanda','-d','postgres');break}catch{await sleep(1000)}
  }
  sql(target,'create database comanda template template0;','postgres')
+ if(remoteProof)sql(target,'create role backup_reader nologin')
  const broken=readFileSync(file)
  broken[100]^=1
  writeFileSync(file,broken)
@@ -119,7 +126,8 @@ async function proof(planned){
   await api(stores.find(x=>x!==s).root,s.owner,null,null,'GET',404)
   await finish(s)
  }
- console.log({planned,utc,incident,released:new Date().toISOString(),bytes,dump,rpoMs:t1-t0,rtoMs:now()-t1,lost,lostCents})
+ if(remoteProof)console.log({planned,bytes,lost,lostCents,restored:'S3',checks:'OK'})
+ else console.log({planned,utc,incident,released:new Date().toISOString(),bytes,dump,rpoMs:t1-t0,rtoMs:now()-t1,lost,lostCents})
  }finally{rmSync(dir,{recursive:true,force:true})}
 }
 for(const planned of [false,true])await lab(async()=>{

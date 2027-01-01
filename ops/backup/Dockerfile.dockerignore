@@ -1,0 +1,4 @@
+**
+!scripts/postgres.ps1
+!scripts/backup-banco.ps1
+!ops/backup/backup.py

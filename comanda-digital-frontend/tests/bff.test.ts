@@ -22,6 +22,31 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
+it("separa o REST privado do SSE público no Railway", async () => {
+  const app = "https://loja.example.test";
+  const rest = "http://api.railway.internal:8180";
+  vi.stubEnv("APP_ORIGIN", app);
+  vi.stubEnv("API_URL", rest);
+  const issue = () => POST(new NextRequest(app + "/api/events/tickets", {
+    method: "POST", headers: { origin: app, cookie: "cd_session=session" },
+  }));
+  for (const url of [undefined, rest, "https://api.railway.internal", "http://localhost:8180"]) {
+    vi.stubEnv("PUBLIC_API_URL", url);
+    expect((await issue()).status).toBe(503);
+  }
+  vi.stubEnv("PUBLIC_API_URL", "https://stream.example.test");
+  vi.stubEnv("APP_ORIGIN", "http://loja.example.test");
+  expect((await issue()).status).toBe(503);
+  vi.stubEnv("APP_ORIGIN", app);
+  expect(fetchApi).not.toHaveBeenCalled();
+  fetchApi.mockResolvedValueOnce(Response.json({
+    ticket: "A".repeat(43), expiresAt: new Date(Date.now()+30000).toISOString(),
+  }, {status:201}));
+  const result = await issue();
+  expect((await result.json()).streamUrl).toBe("https://stream.example.test/events/stream");
+  expect(fetchApi.mock.calls[0][0]).toBe(rest + "/events/tickets");
+});
+
 it("nega origem, rota, método e ausência de cookie antes da API", async () => {
   for (const path of ["auth/login","auth/change-password","auth/logout"]) {
     for (const source of ["", origin + ".example", "null"]) {

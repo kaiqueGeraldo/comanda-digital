@@ -15,7 +15,18 @@ node scripts/interruption.mjs
 ./scripts/testar-dr.ps1
 ```
 
+### Frontend em contêiner no Railway
+
+No mesmo projeto e ambiente, separar frontend Next.js com BFF, API Spring única, PostgreSQL 17 privado e cron de backup. Cada serviço usa apenas suas variáveis. A configuração é local e não autoriza publicação.
+
+- Frontend com raiz `/comanda-digital-frontend`, arquivo de configuração `/comanda-digital-frontend/railway.toml` e Dockerfile dessa pasta. O build da imagem ativa NEXT_STANDALONE=1. O build npm comum mantém next start para Playwright. O processo Node escuta em :: na PORT injetada ou 3100. A sonda GET /login sem cookie deve responder 200 mesmo sem API.
+- Configurar APP_ORIGIN=https://loja.example.test no Next e no Spring. No Next definir API_URL=http://api.railway.internal:8180 para REST e PUBLIC_API_URL=https://api.example.test para SSE. Substituir exemplos pelos DNS e porta efetivos. Usar origens sem caminho, credenciais ou barra final. HTTP apenas no trecho privado BFF → API dentro da [rede do Railway](https://docs.railway.com/networking/private-networking). O navegador usa HTTPS para ambos os serviços. Nunca injetar JWT_SECRET, ADMIN, credenciais de banco ou de backup no Next.
+- API com raiz /comanda-digital-backend e porta interna correspondente a API_URL. Cron com raiz do repositório e configuração própria. O banco não precisa de domínio público.
+- Na raiz, executar `node scripts/probe-web.mjs` com Docker. Usa base e API descartáveis, porta 3232 interna com publicação em loopback, login real pelo BFF e emissão de ticket. O teste não abre uma conexão com o endereço público de exemplo. A entrega dos frames e o TLS de borda continuam em S02 e S07.
+
 ### Backup operacional
+
+O [serviço de backup Railway + R2](ops/backup/README.md) está preparado para uma execução por hora, 24/7, sem detector de atividade. Ainda sem deploy. Para testar localmente o ciclo de cifragem, armazenamento S3 simulado, recuperação e restauração em PG17 isolado, execute `node scripts/dr.mjs --local-s3`. O ensaio não exige credenciais de nuvem.
 
 Use um diretório pai privado em volume cifrado e um arquivo pgpass fora do repositório, com permissão 0600 ou ACL exclusiva do operador. Mantenha uma cópia cifrada fora do volume, com manifesto protegido separadamente e chave sob custódia independente. O hash verifica integridade apenas se o manifesto for confiável. Use rede privada com transporte protegido. Não cole senhas na linha de comando.
 
@@ -236,7 +247,7 @@ Com uma e seis assinaturas da cozinha, o envio de duas linhas fez 8 e 8 leituras
 
 A releitura completa do Caixa custa uma página por grupo de 100 ativos, com pelo menos uma requisição. Para 100 ativos, a resposta de 22151 bytes equivale a 265812 bytes por minuto em contingência estável, sem headers, compressão, detalhe ou tentativas adicionais. É uma projeção a partir da amostra. Paginação por offset não fornece snapshot entre páginas.
 
-A CI [CD-005](https://github.com/kaiqueGeraldo/comanda-digital/actions/workflows/ci.yml) repete as verificações em ubuntu-latest com Java 21 e Node.js 24. Antes do piloto, seguir o [checklist do CD-005](docs/slices/CD-005.md). Permanecem pendentes a validação da borda Vercel/Railway, RSS e heap sob carga de produção, queda silenciosa em rede móvel e a homologação em dispositivos reais. As amostras locais não definem SLA.
+A CI [CD-005](https://github.com/kaiqueGeraldo/comanda-digital/actions/workflows/ci.yml) repete as verificações em ubuntu-latest com Java 21 e Node.js 24. Antes do piloto, seguir o [checklist do CD-005](docs/slices/CD-005.md). Permanecem pendentes a validação da borda do Railway, RSS e heap sob carga de produção, queda silenciosa em rede móvel e a homologação em dispositivos reais. As amostras locais não definem SLA.
 
 ## Atendimento de demonstração do CD-004
 

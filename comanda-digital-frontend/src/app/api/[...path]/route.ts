@@ -1,7 +1,7 @@
 import {reports,reportQuery,type View} from "../../../report-contracts";
 import { NextRequest, NextResponse } from "next/server";
 import { storeRoute, storeQuery, validStoreBody, validatedBody, storeResult } from "../../../store-contracts";
-import { backend, cookieName, identity } from "../../../session";
+import { backend, cookieName, identity, loopback, publicOrigin } from "../../../session";
 import { allowed, list, pagination, payload, summary, tenant } from "../../../contracts";
 
 import { canonical, operation, operationQuery, operationResult, operationBody } from "../../../operation-contracts";
@@ -85,17 +85,10 @@ async function hasLogoutBody(body: ReadableStream<Uint8Array>) {
 }
 
 function streamEndpoint() {
-  const local = (url: URL) => ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  function origin(value?: string) {
-    if (!value || !/^https?:\/\/[^\s/@?#\\]+$/.test(value) || value.endsWith(":") || value.includes("*")) throw new Error();
-    const url = new URL(value);
-    if (local(url) && !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(value)) throw new Error();
-    if (url.port === "0" || (url.protocol !== "https:" && !local(url))) throw new Error();
-    return url;
-  }
   const configured = process.env.PUBLIC_API_URL;
-  const api = origin(configured === undefined ? process.env.API_URL : configured);
-  if (configured === undefined && (!local(api) || !local(origin(process.env.APP_ORIGIN)))) throw new Error();
+  const app = publicOrigin(process.env.APP_ORIGIN);
+  const api = publicOrigin(configured ?? process.env.API_URL);
+  if ((!loopback(app) && loopback(api)) || (configured === undefined && !loopback(api))) throw new Error();
   return api.origin + "/events/stream";
 }
 
@@ -110,8 +103,10 @@ async function route(req: NextRequest) {
   const methods = report ? ["GET"] : ticket ? ["POST"] : op?.methods ?? store?.methods ?? allowed(path);
   if (!methods) return problem(404, "NOT_FOUND", "Rota desconhecida.");
   if (!methods.includes(method)) return problem(405, "METHOD_NOT_ALLOWED", "Método não permitido.");
-  const origin = process.env.APP_ORIGIN;
-  if (method !== "GET" && (!origin || req.headers.get("origin") !== origin))
+  const origin = req.headers.get("origin");
+  try { publicOrigin(process.env.APP_ORIGIN); }
+  catch { return problem(503, "UNAVAILABLE", "Serviço indisponível. Tente novamente."); }
+  if (method !== "GET" && (!origin || origin !== process.env.APP_ORIGIN))
     return problem(403, "INVALID_ORIGIN", "Origem inválida.");
 
   const login = path === "/auth/login";

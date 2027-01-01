@@ -25,8 +25,27 @@ export function identity({ id, name, email, role, tenantId, tenantName, mustChan
   return { id, name, email, role, tenantId, tenantName, mustChangePassword };
 }
 
-export function backend(method: string, path: string, token?: string, body?: string, key?: string) {
+export function loopback(url: URL) {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+}
+
+export function publicOrigin(value?: string) {
+  if (!value || !/^https?:\/\/[^\s/@?#\\]+$/.test(value) || value.includes("*")) throw new Error();
+  const url = new URL(value);
+  if (url.origin !== value || url.port === "0" || url.hostname.endsWith(".railway.internal") ||
+      (url.protocol !== "https:" && !loopback(url))) throw new Error();
+  return url;
+}
+
+export async function backend(method: string, path: string, token?: string, body?: string, key?: string) {
   const base = process.env.API_URL?.replace(/\/+$/, "");
+  if (!base) throw new Error();
+  const api = new URL(base);
+  const localApp = loopback(publicOrigin(process.env.APP_ORIGIN));
+  const internal = /^[a-z0-9-]+\.railway\.internal$/.test(api.hostname);
+  if (api.origin !== base || api.port === "0" || !["http:", "https:"].includes(api.protocol) ||
+      (api.protocol === "http:" && !internal && !localApp) ||
+      (internal && localApp)) throw new Error();
   return fetch(base + path, {
     method,
     headers: {

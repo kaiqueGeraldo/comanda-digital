@@ -109,3 +109,26 @@ jobs:
           cache-dependency-path: comanda-digital-frontend/package-lock.json
       - shell: pwsh
         run: ./scripts/testar-dr.ps1
+  backup-s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: docker build -f ops/backup/Dockerfile -t cd010-backup:local .
+      - run: |
+          docker run --rm --network none --entrypoint python3 \
+            -v "$PWD/ops/backup/railway.toml:/config.toml:ro" \
+            -v "$PWD/ops/backup/test_contract.py:/test.py:ro" cd010-backup:local -I /test.py
+      - run: node scripts/dr.mjs --local-s3
+  frontend-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/probe-web.mjs
